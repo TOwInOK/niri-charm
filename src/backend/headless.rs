@@ -10,6 +10,7 @@ use anyhow::Context as _;
 use niri_config::OutputName;
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::drm::DrmNode;
+use smithay::backend::egl::display::EGLDisplayHandle;
 use smithay::backend::egl::native::EGLSurfacelessDisplay;
 use smithay::backend::egl::{EGLContext, EGLDisplay};
 use smithay::backend::renderer::element::RenderElementStates;
@@ -29,6 +30,24 @@ pub struct Headless {
     ipc_outputs: Arc<Mutex<IpcOutputMap>>,
 }
 
+/// Opens the process-shared surfaceless EGL display and keeps one handle alive.
+///
+/// Smithay's `EGLDisplayHandle::drop` calls `eglTerminate` outside its `DISPLAYS` cache lock, so
+/// parallel headless tests can otherwise terminate the shared display while another thread is
+/// initializing a context on it.
+pub(crate) fn create_surfaceless_egl_display() -> Result<EGLDisplay, smithay::backend::egl::Error> {
+    static SURFACELESS_DISPLAY: Mutex<Option<Arc<EGLDisplayHandle>>> = Mutex::new(None);
+
+    let mut keepalive = SURFACELESS_DISPLAY
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    let display = unsafe { EGLDisplay::new(EGLSurfacelessDisplay)? };
+    if keepalive.is_none() {
+        *keepalive = Some(display.get_display_handle());
+    }
+    Ok(display)
+}
+
 impl Headless {
     pub fn new() -> Self {
         Self {
@@ -46,8 +65,7 @@ impl Headless {
         }
 
         let mut renderer = unsafe {
-            let display =
-                EGLDisplay::new(EGLSurfacelessDisplay).context("error creating EGL display")?;
+            let display = create_surfaceless_egl_display().context("error creating EGL display")?;
             let context = EGLContext::new(&display).context("error creating EGL context")?;
             GlesRenderer::new(context).context("error creating renderer")?
         };

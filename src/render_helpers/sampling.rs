@@ -238,8 +238,7 @@ impl<'render, E: RenderElement<TtyRenderer<'render>>> RenderElement<TtyRenderer<
 #[cfg(test)]
 mod tests {
     use smithay::backend::allocator::Fourcc;
-    use smithay::backend::egl::native::EGLSurfacelessDisplay;
-    use smithay::backend::egl::{EGLContext, EGLDisplay};
+    use smithay::backend::egl::EGLContext;
     use smithay::backend::renderer::element::memory::{
         MemoryRenderBuffer, MemoryRenderBufferRenderElement,
     };
@@ -289,7 +288,7 @@ mod tests {
     fn make_renderer() -> GlesRenderer {
         crate::tests::fixture::prefer_mesa_egl();
         unsafe {
-            let display = EGLDisplay::new(EGLSurfacelessDisplay).unwrap();
+            let display = crate::backend::headless::create_surfaceless_egl_display().unwrap();
             let context = EGLContext::new(&display).unwrap();
             GlesRenderer::new(context).unwrap()
         }
