@@ -324,7 +324,12 @@ mod tests {
             assert_eq!(decoder.dimensions(), (17, 13));
             let mut decoded = vec![0; decoder.output_buffer_size().unwrap()];
             decoder.read_image(&mut decoded).unwrap();
-            for (original, result) in pixels.chunks_exact(4).zip(decoded.chunks_exact(4)) {
+            for (original, result) in pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(decoded.as_chunks::<4>().0.iter())
+            {
                 assert_eq!(original[3], result[3]);
             }
         }

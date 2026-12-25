@@ -229,7 +229,9 @@ fn zoom_sampling_pixels_reload_and_capture_damage() {
     let (_, nearest) = render_output_rgba(f.niri_state(), &output);
     let red = |pixels: &[u8]| {
         pixels[..32]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| p[0])
             .collect::<Vec<_>>()
     };
@@ -949,7 +951,7 @@ fn color_bbox(
     let mut max = Point::<i32, Physical>::from((i32::MIN, i32::MIN));
     let mut found = false;
 
-    for (i, px) in pixels.chunks_exact(4).enumerate() {
+    for (i, px) in pixels.as_chunks::<4>().0.iter().enumerate() {
         let matches = px[..3].iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= 2);
         if !matches {
             continue;
@@ -2124,7 +2126,11 @@ fn zoom_action_zoom_in_from_1x() {
     let output = f.niri_output(1);
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
-    f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomIn,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
 
     assert_abs_diff_eq!(zoom_level(&mut f, &output), 1.2, epsilon = EPS);
     assert_abs_diff_eq!(zoom_target_level(&mut f, &output), 1.2, epsilon = EPS);
@@ -2137,7 +2143,11 @@ fn zoom_action_repeated_zoom_in() {
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
     for expected in [1.2, 1.44, 1.728] {
-        f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+        f.niri_state().do_action(
+            Action::ZoomIn,
+            false,
+            smithay::backend::input::InputTime::now(),
+        );
         assert_abs_diff_eq!(zoom_level(&mut f, &output), expected, epsilon = EPS);
         assert_abs_diff_eq!(zoom_target_level(&mut f, &output), expected, epsilon = EPS);
     }
@@ -2149,12 +2159,23 @@ fn zoom_action_zoom_out() {
     let output = f.niri_output(1);
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(1.44)), false, smithay::backend::input::InputTime::now());
-    f.niri_state().do_action(Action::ZoomOut, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(1.44)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
+    f.niri_state().do_action(
+        Action::ZoomOut,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_abs_diff_eq!(zoom_level(&mut f, &output), 1.2, epsilon = EPS);
 
-    f.niri_state().do_action(Action::ZoomOut, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomOut,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_level(&mut f, &output), 1.);
     assert_eq!(zoom_target_level(&mut f, &output), 1.);
 }
@@ -2167,15 +2188,27 @@ fn zoom_action_zoom_out_snaps_to_one() {
 
     // A level just above 1 zooms out below the lower bound and clamps to 1.
     set_zoom(&mut f, &output, 1.03, Point::from((150., 100.)));
-    f.niri_state().do_action(Action::ZoomOut, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomOut,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_level(&mut f, &output), 1.);
 
     // Floating-point residue from a zoom-in/out round trip snaps to exactly 1.
     for _ in 0..3 {
-        f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+        f.niri_state().do_action(
+            Action::ZoomIn,
+            false,
+            smithay::backend::input::InputTime::now(),
+        );
     }
     for _ in 0..3 {
-        f.niri_state().do_action(Action::ZoomOut, false, smithay::backend::input::InputTime::now());
+        f.niri_state().do_action(
+            Action::ZoomOut,
+            false,
+            smithay::backend::input::InputTime::now(),
+        );
     }
     assert_eq!(zoom_level(&mut f, &output), 1.);
     assert_eq!(zoom_target_level(&mut f, &output), 1.);
@@ -2193,7 +2226,11 @@ fn zoom_action_locked_zooms_around_pointer() {
         .unwrap()
         .zoom_mut()
         .set_locked(true, Point::from((960., 360.)));
-    f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomIn,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
 
     assert_abs_diff_eq!(zoom_level(&mut f, &output), 1.2, epsilon = EPS);
     let focal = zoom_focal(&mut f, &output);
@@ -2223,8 +2260,11 @@ fn zoom_action_locked_set_level_keeps_viewport_center_fixed() {
         .unwrap()
         .zoom_mut()
         .set_locked(true, Point::from((960., 360.)));
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.4)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.4)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
 
     let center_after = crate::utils::center_f64(
         f.niri()
@@ -2251,7 +2291,11 @@ fn zoom_locked_incremental_commands_capture_pointer_anchor() {
         let output = f.niri_output(1);
         freeze_clock(&mut f);
         set_zoom(&mut f, &output, 2., Point::from((500., 300.)));
-        f.niri_state().do_action(Action::ZoomLock, false, smithay::backend::input::InputTime::now());
+        f.niri_state().do_action(
+            Action::ZoomLock,
+            false,
+            smithay::backend::input::InputTime::now(),
+        );
 
         for (action, pointer, expected) in [
             (Action::ZoomIn, Point::from((700., 350.)), 2.4),
@@ -2259,7 +2303,8 @@ fn zoom_locked_incremental_commands_capture_pointer_anchor() {
         ] {
             f.niri_state().move_cursor(pointer);
             let display = displayed_pointer_location(&mut f);
-            f.niri_state().do_action(action, false, smithay::backend::input::InputTime::now());
+            f.niri_state()
+                .do_action(action, false, smithay::backend::input::InputTime::now());
             for _ in 0..5 {
                 advance_clock(&mut f, 40);
                 let mapped = f
@@ -2298,7 +2343,11 @@ fn zoom_action_unlocked_zooms_around_pointer() {
     let output = f.niri_output(1);
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
-    f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomIn,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     // Unlocked, the pointer stays the anchor: the focal point lands on the
     // cursor, not the screen center.
     let focal = zoom_focal(&mut f, &output);
@@ -2313,7 +2362,11 @@ fn zoom_action_max_clamp() {
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
     for _ in 0..30 {
-        f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+        f.niri_state().do_action(
+            Action::ZoomIn,
+            false,
+            smithay::backend::input::InputTime::now(),
+        );
     }
 
     assert_eq!(zoom_level(&mut f, &output), 10.);
@@ -2326,8 +2379,11 @@ fn zoom_action_set_zoom_level() {
     let output = f.niri_output(1);
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
 
     assert_eq!(zoom_level(&mut f, &output), 2.);
     assert_eq!(zoom_target_level(&mut f, &output), 2.);
@@ -2340,15 +2396,21 @@ fn zoom_action_set_zoom_level_invalid() {
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
     for level in [0.5, 0., -1., f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        f.niri_state()
-            .do_action(Action::SetZoomLevel(FloatOrInt(level)), false, smithay::backend::input::InputTime::now());
+        f.niri_state().do_action(
+            Action::SetZoomLevel(FloatOrInt(level)),
+            false,
+            smithay::backend::input::InputTime::now(),
+        );
         assert_eq!(zoom_level(&mut f, &output), 1.);
         assert_eq!(zoom_target_level(&mut f, &output), 1.);
     }
 
     // Levels above the maximum are clamped rather than rejected.
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(20.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(20.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_level(&mut f, &output), 10.);
 }
 
@@ -2359,7 +2421,11 @@ fn zoom_action_reset_zoom() {
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
     set_zoom(&mut f, &output, 3., Point::from((150., 100.)));
-    f.niri_state().do_action(Action::ResetZoom, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ResetZoom,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
 
     assert_eq!(zoom_level(&mut f, &output), 1.);
     assert_eq!(zoom_target_level(&mut f, &output), 1.);
@@ -2375,9 +2441,17 @@ fn zoom_action_zoom_lock() {
     let focal = zoom_focal(&mut f, &output);
 
     assert!(!zoom_locked(&mut f, &output));
-    f.niri_state().do_action(Action::ZoomLock, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomLock,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(zoom_locked(&mut f, &output));
-    f.niri_state().do_action(Action::ZoomLock, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomLock,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(!zoom_locked(&mut f, &output));
 
     assert_eq!(zoom_level(&mut f, &output), 2.);
@@ -2391,7 +2465,11 @@ fn zoom_action_cursor_anchor() {
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
     let before = displayed_pointer_location(&mut f);
-    f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomIn,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
 
     assert_abs_diff_eq!(zoom_level(&mut f, &output), 1.2, epsilon = EPS);
     assert_eq!(displayed_pointer_location(&mut f), before);
@@ -2408,7 +2486,11 @@ fn zoom_action_boundary_anchor() {
 
     // Zooming out would push the viewport past the output edge, so the clamp
     // wins over preserving the displayed cursor position.
-    f.niri_state().do_action(Action::ZoomOut, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomOut,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
 
     let level = zoom_level(&mut f, &output);
     assert_abs_diff_eq!(level, 2. / 1.2, epsilon = EPS);
@@ -2429,7 +2511,11 @@ fn zoom_action_targets_pointer_output() {
     f.niri_focus_output(2);
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
-    f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomIn,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
 
     assert_abs_diff_eq!(zoom_level(&mut f, &output1), 1.2, epsilon = EPS);
     assert_eq!(zoom_level(&mut f, &output2), 1.);
@@ -2438,7 +2524,11 @@ fn zoom_action_targets_pointer_output() {
     let geo2 = f.niri().global_space.output_geometry(&output2).unwrap();
     f.niri_state()
         .move_cursor(geo2.loc.to_f64() + Point::from((150., 100.)));
-    f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomIn,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
 
     assert_abs_diff_eq!(zoom_level(&mut f, &output2), 1.2, epsilon = EPS);
     assert_abs_diff_eq!(zoom_level(&mut f, &output1), 1.2, epsilon = EPS);
@@ -2457,7 +2547,11 @@ fn zoom_action_pointer_off_output_uses_active() {
     // on any output; the action then applies to the active output.
     f.niri_state().move_cursor(Point::from((-100., -100.)));
 
-    f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomIn,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
 
     assert_abs_diff_eq!(zoom_level(&mut f, &output2), 1.2, epsilon = EPS);
     assert_eq!(zoom_level(&mut f, &output1), 1.);
@@ -2479,12 +2573,20 @@ fn zoom_action_custom_increment_factor() {
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
     for expected in [1.5, 2.25] {
-        f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+        f.niri_state().do_action(
+            Action::ZoomIn,
+            false,
+            smithay::backend::input::InputTime::now(),
+        );
         assert_abs_diff_eq!(zoom_level(&mut f, &output), expected, epsilon = EPS);
     }
 
     for expected in [1.5, 1.] {
-        f.niri_state().do_action(Action::ZoomOut, false, smithay::backend::input::InputTime::now());
+        f.niri_state().do_action(
+            Action::ZoomOut,
+            false,
+            smithay::backend::input::InputTime::now(),
+        );
         assert_abs_diff_eq!(zoom_level(&mut f, &output), expected, epsilon = EPS);
     }
 }
@@ -2496,7 +2598,11 @@ fn zoom_action_custom_max_zoom() {
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
     for _ in 0..10 {
-        f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+        f.niri_state().do_action(
+            Action::ZoomIn,
+            false,
+            smithay::backend::input::InputTime::now(),
+        );
     }
 
     assert_eq!(zoom_level(&mut f, &output), 3.);
@@ -2509,8 +2615,11 @@ fn zoom_action_set_level_uses_config_max() {
     let output = f.niri_output(1);
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(8.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(8.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
 
     assert_eq!(zoom_level(&mut f, &output), 3.);
     assert_eq!(zoom_target_level(&mut f, &output), 3.);
@@ -2631,7 +2740,11 @@ fn zoom_reload_increment_factor() {
     // The reload does not change the current zoom state.
     assert_eq!(zoom_level(&mut f, &output), 2.);
 
-    f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomIn,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_level(&mut f, &output), 3.);
 }
 
@@ -2739,13 +2852,19 @@ fn zoom_action_zoom() {
     let output = f.niri_output(1);
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), false), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), false),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_level(&mut f, &output), 2.);
     assert_eq!(zoom_target_level(&mut f, &output), 2.);
 
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), false), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), false),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_level(&mut f, &output), 1.);
     assert_eq!(zoom_target_level(&mut f, &output), 1.);
 }
@@ -2756,21 +2875,34 @@ fn zoom_action_zoom_after_manual_zoom() {
     let output = f.niri_output(1);
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), false), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), false),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_level(&mut f, &output), 2.);
 
-    f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomIn,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_abs_diff_eq!(zoom_level(&mut f, &output), 2.4, epsilon = EPS);
 
     // The preset is an entry level, not a pinned session: toggling off any
     // active zoom returns to 1.
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), false), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), false),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_level(&mut f, &output), 1.);
 
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), false), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), false),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_level(&mut f, &output), 2.);
 }
 
@@ -2785,11 +2917,18 @@ fn zoom_action_zoom_uses_target_level() {
     // user-requested target is already back at 1. The toggle decision must
     // follow the target, so it applies the preset rather than resetting.
     set_zoom(&mut f, &output, 2., Point::from((150., 100.)));
-    f.niri_state().do_action(Action::ResetZoom, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ResetZoom,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_target_level(&mut f, &output), 1.);
 
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(3.), false), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(3.), false),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_target_level(&mut f, &output), 3.);
 
     advance_clock(&mut f, 5000);
@@ -2802,8 +2941,11 @@ fn zoom_action_zoom_clamps_to_max() {
     let output = f.niri_output(1);
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(8.), false), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(8.), false),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_level(&mut f, &output), 3.);
     assert_eq!(zoom_target_level(&mut f, &output), 3.);
 }
@@ -2820,8 +2962,11 @@ fn zoom_action_zoom_targets_pointer_output() {
     f.niri_focus_output(2);
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), false), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), false),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
 
     assert_eq!(zoom_level(&mut f, &output1), 2.);
     assert_eq!(zoom_level(&mut f, &output2), 1.);
@@ -2831,7 +2976,13 @@ fn zoom_action_zoom_targets_pointer_output() {
 fn zoom_action_zoom_ipc_parse() {
     use clap::Parser;
 
-    let action = niri_ipc::Action::try_parse_from(["niri msg action", "zoom", "2.0"])
+    // `clap::Command` for `niri_ipc::Action` exceeds the default 2 MB test-thread stack in debug.
+    let action = std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| niri_ipc::Action::try_parse_from(["niri msg action", "zoom", "2.0"]))
+        .unwrap()
+        .join()
+        .unwrap()
         .expect("zoom must parse from CLI");
     let niri_ipc::Action::Zoom { level, lock } = action else {
         panic!("expected Zoom, got {action:?}");
@@ -2913,7 +3064,11 @@ fn zoom_hold_does_not_restore_lock() {
 
     // Locking during the hold is a user preference change, not part of the
     // temporary viewport override.
-    f.niri_state().do_action(Action::ZoomLock, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomLock,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(zoom_locked(&mut f, &output));
 
     hold_release(&mut f, trigger);
@@ -2935,8 +3090,16 @@ fn zoom_hold_actions_during_hold_then_restore() {
     assert_eq!(zoom_level(&mut f, &output), 2.);
 
     // Regular zoom actions keep working during the hold.
-    f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
-    f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomIn,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
+    f.niri_state().do_action(
+        Action::ZoomIn,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_abs_diff_eq!(zoom_level(&mut f, &output), 2.88, epsilon = EPS);
 
     // Release restores the exact pre-hold state.
@@ -3211,17 +3374,27 @@ fn zoom_hold_toggle_and_reset_during_hold_then_restore() {
 
     // A zoom toggle during a hold does not end the session; it changes the
     // hold-overridden zoom like a regular action.
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), false), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), false),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_level(&mut f, &output), 1.);
     assert!(f.niri().zoom_hold.is_some());
 
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), false), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), false),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_level(&mut f, &output), 2.);
 
     // reset-zoom during a hold is momentary too.
-    f.niri_state().do_action(Action::ResetZoom, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ResetZoom,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_level(&mut f, &output), 1.);
 
     hold_release(&mut f, trigger);
@@ -3303,7 +3476,11 @@ fn zoom_hold_ends_on_vt_switch() {
 
     // A VT switch may never deliver the trigger release; the hold must end
     // with the rest of the suppressed-key state.
-    f.niri_state().do_action(Action::ChangeVt(2), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ChangeVt(2),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_level(&mut f, &output), 1.5);
     assert!(f.niri().zoom_hold.is_none());
 }
@@ -3319,7 +3496,11 @@ fn zoom_hold_ends_on_suspend() {
     let trigger = key_trigger(30);
     hold_press(&mut f, trigger, 2.);
 
-    f.niri_state().do_action(Action::Suspend, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Suspend,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_level(&mut f, &output), 1.5);
     assert!(f.niri().zoom_hold.is_none());
 }
@@ -3377,13 +3558,19 @@ fn zoom_lock_flag_locks_and_unlocks() {
     let output = f.niri_output(1);
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), true), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), true),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_level(&mut f, &output), 2.);
     assert!(zoom_locked(&mut f, &output));
 
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), true), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), true),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_level(&mut f, &output), 1.);
     assert!(!zoom_locked(&mut f, &output));
 }
@@ -3397,8 +3584,11 @@ fn zoom_lock_flag_anchors_on_pointer() {
     // `zoom lock=true` zooms around the canonical pointer at its displayed
     // position and locks from the start, so the focal point lands on the
     // cursor, not the viewport center.
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), true), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), true),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
 
     assert_eq!(zoom_level(&mut f, &output), 2.);
     assert!(zoom_locked(&mut f, &output));
@@ -3418,8 +3608,11 @@ fn zoom_lock_flag_suppresses_follow() {
     let id = f.add_client();
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), true), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), true),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(zoom_locked(&mut f, &output));
 
     // Locked from the start: a pointer move clamps to the viewport instead
@@ -3523,7 +3716,11 @@ fn zoom_hold_lock_preserves_prior_lock() {
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
     set_zoom(&mut f, &output, 1.5, Point::from((150., 100.)));
-    f.niri_state().do_action(Action::ZoomLock, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomLock,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(zoom_locked(&mut f, &output));
 
     let trigger = key_trigger(30);
@@ -3546,7 +3743,11 @@ fn zoom_overlapping_holds_restore_base_lock() {
                     let output = f.niri_output(1);
                     f.niri_state().move_cursor(Point::from((960., 360.)));
                     if initial {
-                        f.niri_state().do_action(Action::ZoomLock, false, smithay::backend::input::InputTime::now());
+                        f.niri_state().do_action(
+                            Action::ZoomLock,
+                            false,
+                            smithay::backend::input::InputTime::now(),
+                        );
                     }
                     let mut z = key_trigger(30);
                     let l = key_trigger(31);
@@ -3591,16 +3792,23 @@ fn zoom_overlapping_holds_promote_plain_hold_and_cleanup() {
             let output = f.niri_output(1);
             f.niri_state().move_cursor(Point::from((960., 360.)));
             if initial {
-                f.niri_state().do_action(Action::ZoomLock, false, smithay::backend::input::InputTime::now());
+                f.niri_state().do_action(
+                    Action::ZoomLock,
+                    false,
+                    smithay::backend::input::InputTime::now(),
+                );
             }
             hold_press(&mut f, key_trigger(30), 2.);
             zoom_lock_press(&mut f, key_trigger(31));
             hold_press_locking(&mut f, key_trigger(32), 3., true);
             if cleanup {
-                f.niri_state().do_action(Action::ChangeVt(2), false, smithay::backend::input::InputTime::now());
+                f.niri_state().do_action(
+                    Action::ChangeVt(2),
+                    false,
+                    smithay::backend::input::InputTime::now(),
+                );
             } else {
-                f.niri_state()
-                    .end_zoom_lock_hold_for_owner(key_trigger(31));
+                f.niri_state().end_zoom_lock_hold_for_owner(key_trigger(31));
                 assert!(zoom_locked(&mut f, &output));
                 hold_release(&mut f, key_trigger(32));
             }
@@ -3629,8 +3837,7 @@ fn zoom_overlapping_holds_retarget_outputs_independently() {
     assert!(!zoom_locked(&mut f, &a));
     hold_release(&mut f, key_trigger(32));
     assert!(!zoom_locked(&mut f, &b));
-    f.niri_state()
-        .end_zoom_lock_hold_for_owner(key_trigger(33));
+    f.niri_state().end_zoom_lock_hold_for_owner(key_trigger(33));
     assert!(!zoom_locked(&mut f, &a));
     assert!(!zoom_locked(&mut f, &b));
 }
@@ -3657,7 +3864,11 @@ fn zoom_lock_hold_inverts_existing_lock() {
     let output = f.niri_output(1);
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
-    f.niri_state().do_action(Action::ZoomLock, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomLock,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(zoom_locked(&mut f, &output));
 
     let trigger = key_trigger(30);
@@ -3678,7 +3889,11 @@ fn zoom_lock_hold_ends_on_vt_switch() {
     zoom_lock_press(&mut f, trigger);
     assert!(zoom_locked(&mut f, &output));
 
-    f.niri_state().do_action(Action::ChangeVt(2), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ChangeVt(2),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(!zoom_locked(&mut f, &output));
     assert!(f.niri().zoom_lock_hold.is_none());
 }
@@ -3731,8 +3946,11 @@ fn zoom_anim_zoom_in_smooth() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(zoom_is_animating(&mut f, &output));
     assert_eq!(zoom_level(&mut f, &output), 1.);
     assert_eq!(zoom_target_level(&mut f, &output), 2.);
@@ -3754,12 +3972,19 @@ fn zoom_anim_zoom_out_exact_identity() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 5000);
     assert_eq!(zoom_level(&mut f, &output), 2.);
 
-    f.niri_state().do_action(Action::ResetZoom, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ResetZoom,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 50);
     let mid = zoom_level(&mut f, &output);
     assert!(mid > 1. && mid < 2., "intermediate level: {mid}");
@@ -3788,7 +4013,11 @@ fn zoom_anim_zoom_out_to_one_keeps_focal_stable() {
     // Zooming out to the identity transform must not send the focal point
     // into a clamped corner: the anchored solve degenerates as the level
     // approaches 1, so the transition keeps the focal point fixed.
-    f.niri_state().do_action(Action::ResetZoom, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ResetZoom,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     for _ in 0..10 {
         advance_clock(&mut f, 20);
         assert_eq!(zoom_focal(&mut f, &output), Point::from((500., 300.)));
@@ -3807,8 +4036,11 @@ fn zoom_anim_zoom_lock_round_trip_keeps_focal_stable() {
 
     // First press: locked zoom-in anchored on the canonical pointer at its
     // displayed position, not on the viewport center.
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), true), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), true),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 5000);
     assert_eq!(zoom_level(&mut f, &output), 2.);
     assert!(zoom_locked(&mut f, &output));
@@ -3818,8 +4050,11 @@ fn zoom_anim_zoom_lock_round_trip_keeps_focal_stable() {
 
     // Second press: the zoom-out unlocks and pivots around the same fixed
     // focal point; it must not fly to a clamped corner.
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), true), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), true),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     for _ in 0..10 {
         advance_clock(&mut f, 20);
         let focal = zoom_focal(&mut f, &output);
@@ -3841,8 +4076,11 @@ fn zoom_anim_lock_flag_anchors_on_pointer() {
     // `zoom lock=true` locks from the start and anchors the transition on
     // the canonical pointer at its displayed position: the cursor content
     // stays displayed at (150, 100) for the whole animation.
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), true), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), true),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(zoom_locked(&mut f, &output));
     assert!(zoom_is_animating(&mut f, &output));
 
@@ -3869,8 +4107,11 @@ fn zoom_anim_lock_flag_suppresses_follow() {
     f.niri_state().move_cursor(Point::from((150., 100.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), true), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), true),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 50);
     assert!(zoom_is_animating(&mut f, &output));
 
@@ -3997,7 +4238,11 @@ fn zoom_anim_global_off_is_immediate() {
     let output = f.niri_output(1);
     f.niri_state().move_cursor(Point::from((960., 360.)));
 
-    f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomIn,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(!zoom_is_animating(&mut f, &output));
     assert_abs_diff_eq!(zoom_level(&mut f, &output), 1.2, epsilon = EPS);
 }
@@ -4010,8 +4255,11 @@ fn zoom_anim_per_zoom_off_is_immediate() {
     let output = f.niri_output(1);
     f.niri_state().move_cursor(Point::from((960., 360.)));
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(!zoom_is_animating(&mut f, &output));
     assert_eq!(zoom_level(&mut f, &output), 2.);
 }
@@ -4023,14 +4271,20 @@ fn zoom_anim_retarget_same_direction_no_jump() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 50);
     let before = zoom_level(&mut f, &output);
     assert!(before > 1. && before < 2.);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(3.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(3.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_target_level(&mut f, &output), 3.);
     assert_abs_diff_eq!(zoom_level(&mut f, &output), before, epsilon = EPS);
 
@@ -4045,13 +4299,20 @@ fn zoom_anim_retarget_reverse_no_jump() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(3.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(3.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 50);
     let before = zoom_level(&mut f, &output);
     assert!(before > 1. && before < 3.);
 
-    f.niri_state().do_action(Action::ResetZoom, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ResetZoom,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_target_level(&mut f, &output), 1.);
     assert_abs_diff_eq!(zoom_level(&mut f, &output), before, epsilon = EPS);
 
@@ -4069,7 +4330,11 @@ fn zoom_anim_repeated_zoom_in_targets() {
     // Repeated presses stack on the target level even while the displayed
     // level is still catching up.
     for expected in [1.2, 1.44, 1.728] {
-        f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+        f.niri_state().do_action(
+            Action::ZoomIn,
+            false,
+            smithay::backend::input::InputTime::now(),
+        );
         assert_abs_diff_eq!(zoom_target_level(&mut f, &output), expected, epsilon = EPS);
     }
     assert!(zoom_level(&mut f, &output) < 1.44);
@@ -4085,14 +4350,20 @@ fn zoom_anim_zoom_toggle_mid_animation() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), false), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), false),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 50);
     assert!(zoom_level(&mut f, &output) > 1.);
 
     // Toggling mid-flight targets 1 regardless of the displayed level.
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), false), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), false),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_target_level(&mut f, &output), 1.);
 
     advance_clock(&mut f, 5000);
@@ -4107,8 +4378,11 @@ fn zoom_anim_relative_pointer_scaled_by_current_level() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 50);
     let level = zoom_level(&mut f, &output);
     assert!(level > 1. && level < 2.);
@@ -4129,8 +4403,11 @@ fn zoom_anim_absolute_pointer_inverse_uses_current_transform() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 50);
     let transform = zoom_transform(&mut f, &output);
     assert!(transform.factor() > 1.);
@@ -4154,8 +4431,11 @@ fn zoom_anim_locked_viewport_clamps_pointer() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     f.niri()
         .layout
         .monitor_for_output_mut(&output)
@@ -4185,8 +4465,11 @@ fn zoom_anim_deadzone_drifts_during_animation() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 50);
     let level = zoom_level(&mut f, &output);
     let focal_before = zoom_focal(&mut f, &output);
@@ -4239,8 +4522,11 @@ fn zoom_anim_locked_keeps_viewport_center_fixed() {
         .zoom_mut()
         .set_locked(true, Point::from((960., 360.)));
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(4.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(4.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     for _ in 0..10 {
         advance_clock(&mut f, 20);
         let center = crate::utils::center_f64(
@@ -4275,12 +4561,19 @@ fn zoom_anim_lock_mid_animation_freezes_focal() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(3.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(3.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 50);
 
     let frozen = zoom_focal(&mut f, &output);
-    f.niri_state().do_action(Action::ZoomLock, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomLock,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
 
     for _ in 0..10 {
         advance_clock(&mut f, 20);
@@ -4299,15 +4592,26 @@ fn zoom_anim_unlock_mid_animation_no_jump() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(3.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(3.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 50);
 
-    f.niri_state().do_action(Action::ZoomLock, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomLock,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     let frozen = zoom_focal(&mut f, &output);
     advance_clock(&mut f, 20);
 
-    f.niri_state().do_action(Action::ZoomLock, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomLock,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     let focal = zoom_focal(&mut f, &output);
     assert_abs_diff_eq!(focal.x, frozen.x, epsilon = EPS);
     assert_abs_diff_eq!(focal.y, frozen.y, epsilon = EPS);
@@ -4333,14 +4637,21 @@ fn zoom_anim_unlock_reanchors_on_canonical_pointer() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(3.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(3.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 50);
 
     // Lock, then move the canonical pointer inside the deadzone: the
     // viewport stays fixed and the pointer clamps to it, so the canonical
     // and displayed positions diverge.
-    f.niri_state().do_action(Action::ZoomLock, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomLock,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     move_pointer(&mut f, id, 240., 40.);
     let canonical = pointer_location(&mut f);
     let displayed = displayed_pointer_location(&mut f);
@@ -4349,7 +4660,11 @@ fn zoom_anim_unlock_reanchors_on_canonical_pointer() {
     // Unlocking mid-animation re-anchors the command on the canonical
     // pointer at its current displayed position: no jump, and the pointer
     // stays displayed at that spot for the rest of the transition.
-    f.niri_state().do_action(Action::ZoomLock, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomLock,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(!zoom_locked(&mut f, &output));
     assert_eq!(pointer_location(&mut f), canonical);
     assert_eq!(displayed_pointer_location(&mut f), displayed);
@@ -4377,8 +4692,11 @@ fn zoom_anim_multi_output_isolated() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 50);
 
     assert!(zoom_is_animating(&mut f, &output1));
@@ -4401,8 +4719,11 @@ fn zoom_anim_max_reload_hard_clamp_cancels() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(8.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(8.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 50);
     let mid = zoom_level(&mut f, &output);
     assert!(mid > 1. && mid < 8.);
@@ -4421,8 +4742,11 @@ fn zoom_anim_max_reload_retargets() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(8.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(8.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     // At t=0 the displayed level is still 1, below the new maximum.
     assert_eq!(zoom_level(&mut f, &output), 1.);
 
@@ -4493,8 +4817,11 @@ fn zoom_anim_config_reload_applies_to_next_retarget() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 50);
     assert!(zoom_is_animating(&mut f, &output));
 
@@ -4503,8 +4830,11 @@ fn zoom_anim_config_reload_applies_to_next_retarget() {
     reload_with_animated(&mut f, "animations {\n    zoom {\n        off\n    }\n}");
     assert!(zoom_is_animating(&mut f, &output));
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(3.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(3.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(!zoom_is_animating(&mut f, &output));
     assert_eq!(zoom_level(&mut f, &output), 3.);
 }
@@ -4516,8 +4846,11 @@ fn zoom_anim_global_off_reload_completes() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(zoom_is_animating(&mut f, &output));
 
     // Turning all animations off completes the transition on the next
@@ -4535,8 +4868,11 @@ fn zoom_anim_hold_during_animation_snapshots_displayed() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 50);
     let mid = zoom_level(&mut f, &output);
     assert!(mid > 1. && mid < 2.);
@@ -4570,8 +4906,11 @@ fn zoom_anim_redraw_scheduled_while_animating() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(f.niri().layout.are_animations_ongoing(Some(&output)));
 
     advance_clock(&mut f, 5000);
@@ -4723,8 +5062,11 @@ fn zoom_anim_hold_same_level_focal_restore() {
     advance_clock(&mut f, 5000);
     // Return to the saved level but with a different focal point: the release
     // must animate the focal point without moving the level.
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 5000);
     assert_eq!(zoom_level(&mut f, &output), 2.);
     f.niri_state().move_cursor(Point::from((0., 0.)));
@@ -4763,8 +5105,16 @@ fn zoom_anim_hold_actions_during_hold_then_restore() {
     advance_clock(&mut f, 5000);
 
     // Regular zoom actions keep working during the hold.
-    f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
-    f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomIn,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
+    f.niri_state().do_action(
+        Action::ZoomIn,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 5000);
     assert_abs_diff_eq!(zoom_level(&mut f, &output), 2.88, epsilon = EPS);
 
@@ -4790,13 +5140,20 @@ fn zoom_anim_hold_reset_and_toggle_during_hold() {
     hold_press(&mut f, trigger, 3.);
     advance_clock(&mut f, 5000);
 
-    f.niri_state().do_action(Action::ResetZoom, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ResetZoom,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 5000);
     assert_eq!(zoom_level(&mut f, &output), 1.);
     assert!(f.niri().zoom_hold.is_some());
 
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), false), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), false),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 5000);
     assert_eq!(zoom_level(&mut f, &output), 2.);
 
@@ -4894,7 +5251,11 @@ fn zoom_anim_hold_zoom_action_during_restore() {
     assert!(mid > 1.5 && mid < 3.);
 
     // A new zoom action retargets from the displayed state without a jump.
-    f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomIn,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_abs_diff_eq!(zoom_level(&mut f, &output), mid, epsilon = EPS);
     assert!(zoom_is_animating(&mut f, &output));
 
@@ -4921,8 +5282,11 @@ fn zoom_anim_hold_toggle_during_restore() {
 
     // The toggle decision uses the restore's target (1.5 > 1), so it resets
     // to 1 from the displayed state without a jump.
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(4.), false), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(4.), false),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_target_level(&mut f, &output), 1.);
     assert_abs_diff_eq!(zoom_level(&mut f, &output), mid, epsilon = EPS);
 
@@ -4959,7 +5323,11 @@ fn zoom_anim_hold_lock_during_restore() {
     // the saved focal destination is discarded.
     let center = Point::from((960., 360.));
     let center_content = zoom_transform(&mut f, &output).apply_inverse(center);
-    f.niri_state().do_action(Action::ZoomLock, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomLock,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(zoom_locked(&mut f, &output));
 
     for _ in 0..10 {
@@ -4995,7 +5363,11 @@ fn zoom_anim_hold_locked_at_release() {
     // restore the saved focal point.
     f.niri_state().move_cursor(Point::from((0., 0.)));
     advance_clock(&mut f, 5000);
-    f.niri_state().do_action(Action::ZoomLock, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomLock,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     let locked_focal = zoom_focal(&mut f, &output);
 
     hold_release(&mut f, trigger);
@@ -5239,7 +5611,11 @@ fn zoom_anim_hold_suspend_restores_immediately() {
     advance_clock(&mut f, 5000);
 
     // Suspend may never deliver the release; the restore is immediate.
-    f.niri_state().do_action(Action::Suspend, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::Suspend,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(!zoom_is_animating(&mut f, &output));
     assert_eq!(zoom_level(&mut f, &output), 1.5);
     assert!(f.niri().zoom_hold.is_none());
@@ -5302,7 +5678,11 @@ fn zoom_anim_hold_vt_switch_restores_immediately() {
     advance_clock(&mut f, 5000);
 
     // A VT switch may never deliver the release; the restore is immediate.
-    f.niri_state().do_action(Action::ChangeVt(2), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ChangeVt(2),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(!zoom_is_animating(&mut f, &output));
     assert_eq!(zoom_level(&mut f, &output), 1.5);
     assert!(f.niri().zoom_hold.is_none());
@@ -5439,7 +5819,11 @@ fn zoom_overview_handoff_zero_motion_gesture_cancel() {
         .unwrap()
         .overview_handoff_transform();
     assert!(correction.factor() > 1. && correction.factor() < 2.);
-    f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomIn,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(
         zoom_target_level(&mut f, &output),
         1.,
@@ -5453,7 +5837,11 @@ fn zoom_overview_handoff_zero_motion_gesture_cancel() {
     );
     assert!(!f.niri().layout.is_overview_open());
     assert_eq!(zoom_level(&mut f, &output), 1.);
-    f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomIn,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     f.niri_complete_animations();
     assert!(zoom_level(&mut f, &output) > 1.);
 }
@@ -5538,7 +5926,11 @@ fn zoom_overview_handoff_reversal_preserves_frame() {
         before == reopening,
         "reopening must preserve the closing presentation"
     );
-    f.niri_state().do_action(Action::OpenOverview, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::OpenOverview,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     let (_, repeated) = render_output_rgba(f.niri_state(), &output);
     assert!(
         reopening == repeated,
@@ -5625,7 +6017,9 @@ fn zoom_overview_handoff_drag_keeps_pointer_anchor() {
         let start = cursor.y.round() as usize * size.w as usize * 4;
         let row = &pixels[start..start + size.w as usize * 4];
         let right = row
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .rposition(|p| p[0] > p[1].saturating_add(100) && p[0] > p[2].saturating_add(100))
             .unwrap()
             + 1;
@@ -5827,8 +6221,11 @@ fn zoom_overview_entry_terminates_follow() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 5000);
     assert_eq!(zoom_level(&mut f, &output), 2.);
 
@@ -5918,8 +6315,11 @@ fn zoom_overview_entry_clears_lock() {
 
     // The next ordinary zoom behaves unlocked: it anchors at the pointer.
     f.niri_state().move_cursor(Point::from((150., 100.)));
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(zoom_level(&mut f, &output), 2.);
     assert_eq!(zoom_focal(&mut f, &output), Point::from((150., 100.)));
 }
@@ -6017,13 +6417,31 @@ fn zoom_overview_actions_are_ignored() {
 
     // Zoom actions cannot construct hidden zoom state while the Overview is
     // active.
-    f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
-    f.niri_state().do_action(Action::ZoomOut, false, smithay::backend::input::InputTime::now());
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(4.)), false, smithay::backend::input::InputTime::now());
-    f.niri_state()
-        .do_action(Action::Zoom(ZoomLevelPreset(2.), false), false, smithay::backend::input::InputTime::now());
-    f.niri_state().do_action(Action::ZoomLock, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomIn,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
+    f.niri_state().do_action(
+        Action::ZoomOut,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(4.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
+    f.niri_state().do_action(
+        Action::Zoom(ZoomLevelPreset(2.), false),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
+    f.niri_state().do_action(
+        Action::ZoomLock,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     hold_press(&mut f, key_trigger(30), 3.);
     zoom_lock_press(&mut f, key_trigger(31));
 
@@ -7021,8 +7439,11 @@ fn zoom_mru_button_animated_zoom() {
 
     // Start a zoom transition and freeze it mid-flight.
     freeze_clock(&mut f);
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(4.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(4.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 100);
     assert!(zoom_is_animating(&mut f, &output));
 
@@ -7408,7 +7829,11 @@ fn zoom_pinch_explicit_action_interrupts() {
 
     // An explicit zoom action takes over the transition; the next pinch
     // event commits the gesture and swallows the rest of the sequence.
-    f.niri_state().do_action(Action::ZoomIn, false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::ZoomIn,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     f.niri_state().update_zoom_pinch(&output, 3.);
 
     assert!(matches!(
@@ -7593,8 +8018,11 @@ fn zoom_pinch_begin_from_animation() {
     f.niri_state().move_cursor(Point::from((150., 100.)));
 
     // Start an animated zoom and freeze it mid-flight.
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     freeze_clock(&mut f);
     advance_clock(&mut f, 50);
     let displayed = zoom_level(&mut f, &output);
@@ -7672,8 +8100,11 @@ fn zoom_ipc_mid_animation() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(4.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(4.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 50);
 
     let state = ipc_zoom_for(&mut f, &output);
@@ -7827,8 +8258,11 @@ fn zoom_follow_static_pointer_moves_camera() {
     f.niri_state().move_cursor(Point::from((960., 360.)));
     freeze_clock(&mut f);
 
-    f.niri_state()
-        .do_action(Action::SetZoomLevel(FloatOrInt(2.)), false, smithay::backend::input::InputTime::now());
+    f.niri_state().do_action(
+        Action::SetZoomLevel(FloatOrInt(2.)),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     advance_clock(&mut f, 5000);
     assert_eq!(zoom_level(&mut f, &output), 2.);
 

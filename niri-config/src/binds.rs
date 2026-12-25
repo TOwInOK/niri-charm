@@ -2833,14 +2833,12 @@ mod tests {
                 "expected parse error for: {text}"
             );
         }
-        assert!(crate::Config::parse_mem(
-            "binds { Mod+X { release { zoom-hold 2.0; } } }"
-        )
-        .is_err());
-        assert!(crate::Config::parse_mem(
-            "binds { Mod+X { release { zoom-lock-hold; } } }"
-        )
-        .is_err());
+        assert!(
+            crate::Config::parse_mem("binds { Mod+X { release { zoom-hold 2.0; } } }").is_err()
+        );
+        assert!(
+            crate::Config::parse_mem("binds { Mod+X { release { zoom-lock-hold; } } }").is_err()
+        );
 
         // Press-only actions stay valid on scroll triggers.
         for action in ["zoom 2.0", "zoom 2.0 lock=true", "zoom-lock"] {

@@ -8459,10 +8459,8 @@ mod tests {
         )];
         let closed_ui = ScreenshotUi::new(Clock::default(), Default::default());
         let mut mru = WindowMruUi::new(Default::default());
-        let display =
-            smithay::reexports::wayland_server::Display::<State>::new().unwrap();
-        let hotkeys =
-            XxHotkeyManagerState::new::<State, _>(&display.handle(), |_| true);
+        let display = smithay::reexports::wayland_server::Display::<State>::new().unwrap();
+        let hotkeys = XxHotkeyManagerState::new::<State, _>(&display.handle(), |_| true);
         #[cfg(feature = "dbus")]
         let global_shortcuts = GlobalShortcutsPortalBinds::new();
 

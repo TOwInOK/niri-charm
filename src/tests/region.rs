@@ -76,9 +76,11 @@ fn frame_pixels(
 
 fn magenta_positions(pixels: &[u8]) -> Vec<usize> {
     pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .enumerate()
-        .filter_map(|(i, p)| (p == [255, 0, 255, 255]).then_some(i))
+        .filter_map(|(i, p)| (*p == [255, 0, 255, 255]).then_some(i))
         .collect()
 }
 
@@ -322,7 +324,12 @@ fn region_selection_delivers_pending_release_bind() {
     send_key(&mut f, KeyState::Pressed);
     assert!(f.niri().zoom_hold.is_some());
     assert_eq!(
-        f.niri().layout.monitor_for_output(&output).unwrap().zoom().level(),
+        f.niri()
+            .layout
+            .monitor_for_output(&output)
+            .unwrap()
+            .zoom()
+            .level(),
         2.
     );
 
@@ -332,7 +339,12 @@ fn region_selection_delivers_pending_release_bind() {
 
     assert!(f.niri().zoom_hold.is_none());
     assert_eq!(
-        f.niri().layout.monitor_for_output(&output).unwrap().zoom().level(),
+        f.niri()
+            .layout
+            .monitor_for_output(&output)
+            .unwrap()
+            .zoom()
+            .level(),
         1.
     );
     assert!(f.niri().region_selection.is_some());

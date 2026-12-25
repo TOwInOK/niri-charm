@@ -41,10 +41,9 @@
 //!   - `resize`: Each frame advances one step of a 60-step resize cycle (window contents 210x648 →
 //!     420x1296 → 210x648, cosine easing, sizes rounded to physical pixels). Measures
 //!     `FocusRing::update_render_elements`
-//!     + element collection + the full render path. `--frames` must be a
-//!     multiple of 60 so the series covers whole cycles. `--warmup` counts
-//!     cycle steps and needs no alignment. In `--smoke` mode one full cycle
-//!     (60 frames) is drawn unmeasured.
+//!     + element collection + the full render path. `--frames` must be a multiple of 60 so the
+//!       series covers whole cycles. `--warmup` counts cycle steps and needs no alignment. In
+//!       `--smoke` mode one full cycle (60 frames) is drawn unmeasured.
 //!   - `all`: Runs both workloads per scenario.
 //!
 //! - `--dump-dir`: Saves the final rendered frame of each scenario as `<scenario>.png` into
@@ -1789,7 +1788,9 @@ fn main() -> anyhow::Result<()> {
     ensure!(frames > 0, "--frames must be greater than 0");
     ensure!(runs > 0, "--runs must be greater than 0");
     ensure!(
-        smoke || !workloads.contains(&Workload::Resize) || frames % RESIZE_CYCLE_STEPS == 0,
+        smoke
+            || !workloads.contains(&Workload::Resize)
+            || frames.is_multiple_of(RESIZE_CYCLE_STEPS),
         "--frames must be a multiple of {RESIZE_CYCLE_STEPS} (the resize cycle length) \
          for the resize workload"
     );

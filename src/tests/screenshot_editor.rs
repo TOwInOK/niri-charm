@@ -152,8 +152,10 @@ fn changed_rect(
     assert_eq!(before.len(), after.len());
     let mut changed: Option<Rectangle<i32, Physical>> = None;
     for (i, (a, b)) in before
-        .chunks_exact(4)
-        .zip(after.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(after.as_chunks::<4>().0.iter())
         .enumerate()
     {
         if a != b {
@@ -1696,8 +1698,7 @@ fn screenshot_editor_closed_command_preserves_overview_touch_grab() {
     let mut f = set_up(CONFIG);
     let touch = f.niri().seat.add_touch();
     let now = smithay::backend::input::InputTime::now();
-    f.niri_state()
-        .do_action(Action::ToggleOverview, false, now);
+    f.niri_state().do_action(Action::ToggleOverview, false, now);
     f.niri_state().refresh_and_flush_clients();
     f.niri_state()
         .process_input_event::<TestInputBackend>(InputEvent::TouchDown {
@@ -1708,13 +1709,11 @@ fn screenshot_editor_closed_command_preserves_overview_touch_grab() {
         });
     assert!(touch.is_grabbed());
     assert!(!f.niri().screenshot_ui.is_open());
-    f.niri_state()
-        .do_action(Action::ScreenshotUndo, false, now);
+    f.niri_state().do_action(Action::ScreenshotUndo, false, now);
     assert!(touch.is_grabbed());
 
     // Ordinary actions still end the grab before changing compositor state.
-    f.niri_state()
-        .do_action(Action::ToggleOverview, false, now);
+    f.niri_state().do_action(Action::ToggleOverview, false, now);
     assert!(!touch.is_grabbed());
 }
 

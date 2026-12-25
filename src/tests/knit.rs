@@ -123,8 +123,10 @@ pub(crate) fn assert_golden(name: &str, size: Size<i32, Physical>, pixels: &[u8]
     );
 
     let differing = golden
-        .chunks_exact(4)
-        .zip(pixels.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(pixels.as_chunks::<4>().0.iter())
         .filter(|(a, b)| a.iter().zip(b.iter()).any(|(a, b)| a.abs_diff(*b) > 2))
         .count();
     let total = usize::try_from(width).unwrap() * usize::try_from(height).unwrap();

@@ -15,3 +15,6 @@ pango = { version = "0.21.5", features = ["v1_44"] }
 pangocairo = "0.21.5"
 smithay.workspace = true
 webp-rust = "0.3.1"
+
+[lints]
+workspace = true

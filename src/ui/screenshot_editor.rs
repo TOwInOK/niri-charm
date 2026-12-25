@@ -1342,7 +1342,7 @@ fn icon_mask(index: usize, px: u32) -> Result<ImageSurface> {
     let stride = (px + 3) & !3;
     let mut data = vec![0u8; stride as usize * px as usize];
     for (row, rgba_row) in pixmap.data().chunks_exact(px as usize * 4).enumerate() {
-        for (x, rgba) in rgba_row.chunks_exact(4).enumerate() {
+        for (x, rgba) in rgba_row.as_chunks::<4>().0.iter().enumerate() {
             data[row * stride as usize + x] = rgba[3];
         }
     }

@@ -3883,213 +3883,222 @@ mod tests {
     #[cfg(feature = "clap")]
     #[test]
     fn screenshot_actions_parse_from_cli() {
-        use clap::Parser;
+        // `clap::Command` for `Action` exceeds the default 2 MB test-thread stack in debug.
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                use clap::Parser;
 
-        let cases: &[(&[&str], Action)] = &[
-            (
-                &["screenshot", "--tool", "draw", "--show-pointer", "false"],
-                Action::Screenshot {
-                    show_pointer: false,
-                    send_notification: true,
-                    path: None,
-                    tool: ScreenshotTool::Draw,
-                },
-            ),
-            (
-                &["screenshot"],
-                Action::Screenshot {
-                    show_pointer: true,
-                    send_notification: true,
-                    path: None,
-                    tool: ScreenshotTool::Select,
-                },
-            ),
-            (
-                &["screenshot-tool", "blur"],
-                Action::ScreenshotTool {
-                    tool: ScreenshotTool::Blur,
-                },
-            ),
-            (
-                &["screenshot-set-palette", "true"],
-                Action::ScreenshotSetPalette { open: true },
-            ),
-            (
-                &["screenshot-palette-color", "3"],
-                Action::ScreenshotPaletteColor { index: 3 },
-            ),
-            (
-                &["screenshot-brush-color", "#0080ff"],
-                Action::ScreenshotBrushColor {
-                    color: ScreenshotColor::new(0x00, 0x80, 0xff),
-                },
-            ),
-            (
-                &["screenshot-context", "6"],
-                Action::ScreenshotContext {
-                    change: ScreenshotValueChange::Set(6),
-                },
-            ),
-            (
-                &["screenshot-context", "+1"],
-                Action::ScreenshotContext {
-                    change: ScreenshotValueChange::Adjust(1),
-                },
-            ),
-            // Leading hyphen values must not be parsed as options.
-            (
-                &["screenshot-context", "-1"],
-                Action::ScreenshotContext {
-                    change: ScreenshotValueChange::Adjust(-1),
-                },
-            ),
-            (
-                &["screenshot-set-pointer", "false"],
-                Action::ScreenshotSetPointer {
-                    show_pointer: false,
-                },
-            ),
-            (
-                &["screenshot-move-selection", "--x", "-20", "--y", "0"],
-                Action::ScreenshotMoveSelection { x: -20, y: 0 },
-            ),
-            (
-                &["screenshot-move-selection", "--x", "-20"],
-                Action::ScreenshotMoveSelection { x: -20, y: 0 },
-            ),
-            (
-                &[
-                    "screenshot-resize-selection",
-                    "--width",
-                    "-5",
-                    "--height",
-                    "2",
-                ],
-                Action::ScreenshotResizeSelection {
-                    width: -5,
-                    height: 2,
-                },
-            ),
-            (
-                &["screenshot-magnifier-zoom", "4"],
-                Action::ScreenshotMagnifierZoom {
-                    zoom: ScreenshotValueChange::Set(4),
-                },
-            ),
-            (
-                &["screenshot-magnifier-zoom", "-1"],
-                Action::ScreenshotMagnifierZoom {
-                    zoom: ScreenshotValueChange::Adjust(-1),
-                },
-            ),
-            (
-                &["confirm-screenshot", "--write-to-disk", "false"],
-                Action::ConfirmScreenshot {
-                    write_to_disk: false,
-                    format: None,
-                    quality: None,
-                },
-            ),
-            (
-                &[
-                    "confirm-screenshot",
-                    "--format",
-                    "avif",
-                    "--quality",
-                    "37.5",
-                ],
-                Action::ConfirmScreenshot {
-                    write_to_disk: true,
-                    format: Some(ScreenshotFormat::Avif),
-                    quality: Some(37.5),
-                },
-            ),
-            (
-                &["confirm-screenshot"],
-                Action::ConfirmScreenshot {
-                    write_to_disk: true,
-                    format: None,
-                    quality: None,
-                },
-            ),
-            (&["screenshot-confirm"], Action::ScreenshotConfirm {}),
-            (&["screenshot-cancel"], Action::ScreenshotCancel {}),
-            (&["cancel-screenshot"], Action::CancelScreenshot {}),
-            (&["screenshot-undo"], Action::ScreenshotUndo {}),
-            (&["screenshot-redo"], Action::ScreenshotRedo {}),
-            (
-                &["screenshot-toggle-palette"],
-                Action::ScreenshotTogglePalette {},
-            ),
-            (
-                &["screenshot-toggle-pointer"],
-                Action::ScreenshotTogglePointer {},
-            ),
-            (&["screenshot-focus-next"], Action::ScreenshotFocusNext {}),
-            (
-                &["screenshot-focus-previous"],
-                Action::ScreenshotFocusPrevious {},
-            ),
-            (
-                &["screenshot-arrow-color", "#0080ff"],
-                Action::ScreenshotArrowColor {
-                    color: ScreenshotColor::new(0x00, 0x80, 0xff),
-                },
-            ),
-            (
-                &["screenshot-rectangle-color", "#0080ff"],
-                Action::ScreenshotRectangleColor {
-                    color: ScreenshotColor::new(0x00, 0x80, 0xff),
-                },
-            ),
-            (&["screenshot-toggle-axes"], Action::ScreenshotToggleAxes {}),
-            (
-                &["screenshot-set-axes", "false"],
-                Action::ScreenshotSetAxes { enabled: false },
-            ),
-            (
-                &["screenshot-tool", "arrow"],
-                Action::ScreenshotTool {
-                    tool: ScreenshotTool::Arrow,
-                },
-            ),
-            (
-                &["screenshot-tool", "rectangle"],
-                Action::ScreenshotTool {
-                    tool: ScreenshotTool::Rectangle,
-                },
-            ),
-        ];
+                let cases: &[(&[&str], Action)] = &[
+                    (
+                        &["screenshot", "--tool", "draw", "--show-pointer", "false"],
+                        Action::Screenshot {
+                            show_pointer: false,
+                            send_notification: true,
+                            path: None,
+                            tool: ScreenshotTool::Draw,
+                        },
+                    ),
+                    (
+                        &["screenshot"],
+                        Action::Screenshot {
+                            show_pointer: true,
+                            send_notification: true,
+                            path: None,
+                            tool: ScreenshotTool::Select,
+                        },
+                    ),
+                    (
+                        &["screenshot-tool", "blur"],
+                        Action::ScreenshotTool {
+                            tool: ScreenshotTool::Blur,
+                        },
+                    ),
+                    (
+                        &["screenshot-set-palette", "true"],
+                        Action::ScreenshotSetPalette { open: true },
+                    ),
+                    (
+                        &["screenshot-palette-color", "3"],
+                        Action::ScreenshotPaletteColor { index: 3 },
+                    ),
+                    (
+                        &["screenshot-brush-color", "#0080ff"],
+                        Action::ScreenshotBrushColor {
+                            color: ScreenshotColor::new(0x00, 0x80, 0xff),
+                        },
+                    ),
+                    (
+                        &["screenshot-context", "6"],
+                        Action::ScreenshotContext {
+                            change: ScreenshotValueChange::Set(6),
+                        },
+                    ),
+                    (
+                        &["screenshot-context", "+1"],
+                        Action::ScreenshotContext {
+                            change: ScreenshotValueChange::Adjust(1),
+                        },
+                    ),
+                    // Leading hyphen values must not be parsed as options.
+                    (
+                        &["screenshot-context", "-1"],
+                        Action::ScreenshotContext {
+                            change: ScreenshotValueChange::Adjust(-1),
+                        },
+                    ),
+                    (
+                        &["screenshot-set-pointer", "false"],
+                        Action::ScreenshotSetPointer {
+                            show_pointer: false,
+                        },
+                    ),
+                    (
+                        &["screenshot-move-selection", "--x", "-20", "--y", "0"],
+                        Action::ScreenshotMoveSelection { x: -20, y: 0 },
+                    ),
+                    (
+                        &["screenshot-move-selection", "--x", "-20"],
+                        Action::ScreenshotMoveSelection { x: -20, y: 0 },
+                    ),
+                    (
+                        &[
+                            "screenshot-resize-selection",
+                            "--width",
+                            "-5",
+                            "--height",
+                            "2",
+                        ],
+                        Action::ScreenshotResizeSelection {
+                            width: -5,
+                            height: 2,
+                        },
+                    ),
+                    (
+                        &["screenshot-magnifier-zoom", "4"],
+                        Action::ScreenshotMagnifierZoom {
+                            zoom: ScreenshotValueChange::Set(4),
+                        },
+                    ),
+                    (
+                        &["screenshot-magnifier-zoom", "-1"],
+                        Action::ScreenshotMagnifierZoom {
+                            zoom: ScreenshotValueChange::Adjust(-1),
+                        },
+                    ),
+                    (
+                        &["confirm-screenshot", "--write-to-disk", "false"],
+                        Action::ConfirmScreenshot {
+                            write_to_disk: false,
+                            format: None,
+                            quality: None,
+                        },
+                    ),
+                    (
+                        &[
+                            "confirm-screenshot",
+                            "--format",
+                            "avif",
+                            "--quality",
+                            "37.5",
+                        ],
+                        Action::ConfirmScreenshot {
+                            write_to_disk: true,
+                            format: Some(ScreenshotFormat::Avif),
+                            quality: Some(37.5),
+                        },
+                    ),
+                    (
+                        &["confirm-screenshot"],
+                        Action::ConfirmScreenshot {
+                            write_to_disk: true,
+                            format: None,
+                            quality: None,
+                        },
+                    ),
+                    (&["screenshot-confirm"], Action::ScreenshotConfirm {}),
+                    (&["screenshot-cancel"], Action::ScreenshotCancel {}),
+                    (&["cancel-screenshot"], Action::CancelScreenshot {}),
+                    (&["screenshot-undo"], Action::ScreenshotUndo {}),
+                    (&["screenshot-redo"], Action::ScreenshotRedo {}),
+                    (
+                        &["screenshot-toggle-palette"],
+                        Action::ScreenshotTogglePalette {},
+                    ),
+                    (
+                        &["screenshot-toggle-pointer"],
+                        Action::ScreenshotTogglePointer {},
+                    ),
+                    (&["screenshot-focus-next"], Action::ScreenshotFocusNext {}),
+                    (
+                        &["screenshot-focus-previous"],
+                        Action::ScreenshotFocusPrevious {},
+                    ),
+                    (
+                        &["screenshot-arrow-color", "#0080ff"],
+                        Action::ScreenshotArrowColor {
+                            color: ScreenshotColor::new(0x00, 0x80, 0xff),
+                        },
+                    ),
+                    (
+                        &["screenshot-rectangle-color", "#0080ff"],
+                        Action::ScreenshotRectangleColor {
+                            color: ScreenshotColor::new(0x00, 0x80, 0xff),
+                        },
+                    ),
+                    (&["screenshot-toggle-axes"], Action::ScreenshotToggleAxes {}),
+                    (
+                        &["screenshot-set-axes", "false"],
+                        Action::ScreenshotSetAxes { enabled: false },
+                    ),
+                    (
+                        &["screenshot-tool", "arrow"],
+                        Action::ScreenshotTool {
+                            tool: ScreenshotTool::Arrow,
+                        },
+                    ),
+                    (
+                        &["screenshot-tool", "rectangle"],
+                        Action::ScreenshotTool {
+                            tool: ScreenshotTool::Rectangle,
+                        },
+                    ),
+                ];
 
-        for (args, expected) in cases {
-            let argv: Vec<&str> = ["niri msg action"]
-                .into_iter()
-                .chain(args.iter().copied())
-                .collect();
-            let action = Action::try_parse_from(&argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
-            // Action does not implement PartialEq; compare the serialized forms.
-            assert_eq!(
-                serde_json::to_value(&action).unwrap(),
-                serde_json::to_value(expected).unwrap(),
-                "{argv:?}: got {action:?}"
-            );
-        }
+                for (args, expected) in cases {
+                    let argv: Vec<&str> = ["niri msg action"]
+                        .into_iter()
+                        .chain(args.iter().copied())
+                        .collect();
+                    let action =
+                        Action::try_parse_from(&argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+                    // Action does not implement PartialEq; compare the serialized forms.
+                    assert_eq!(
+                        serde_json::to_value(&action).unwrap(),
+                        serde_json::to_value(expected).unwrap(),
+                        "{argv:?}: got {action:?}"
+                    );
+                }
 
-        // The per-tool width and blur-strength actions are replaced by the single
-        // `screenshot-context` action; their old names and the intermediate
-        // `screenshot-factor` name must not parse.
-        for name in [
-            "screenshot-brush-width",
-            "screenshot-arrow-width",
-            "screenshot-rectangle-width",
-            "screenshot-blur-strength",
-            "screenshot-factor",
-        ] {
-            let argv = ["niri", "msg", "action", name, "6"];
-            assert!(
-                Action::try_parse_from(&argv).is_err(),
-                "{argv:?} must be rejected"
-            );
-        }
+                // The per-tool width and blur-strength actions are replaced by the single
+                // `screenshot-context` action; their old names and the intermediate
+                // `screenshot-factor` name must not parse.
+                for name in [
+                    "screenshot-brush-width",
+                    "screenshot-arrow-width",
+                    "screenshot-rectangle-width",
+                    "screenshot-blur-strength",
+                    "screenshot-factor",
+                ] {
+                    let argv = ["niri", "msg", "action", name, "6"];
+                    assert!(
+                        Action::try_parse_from(argv).is_err(),
+                        "{argv:?} must be rejected"
+                    );
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }
