@@ -126,15 +126,17 @@ screenshot {{
         dim-opacity 0.35
     }}
 {colored_tools}
+    binds {{
+        B {{ screenshot-tool "draw"; }}
+        V {{ screenshot-tool "select"; }}
+        C {{ screenshot-toggle-palette; }}
+        Ctrl+Z {{ screenshot-undo; }}
+        Ctrl+Shift+Z {{ screenshot-redo; }}
+        Escape {{ screenshot-cancel; }}
+        Return {{ screenshot-confirm; }}
+    }}
 }}
 binds {{
     Print {{ screenshot; }}
-    B {{ screenshot-tool "draw"; }}
-    V {{ screenshot-tool "select"; }}
-    C {{ screenshot-toggle-palette; }}
-    Ctrl+Z {{ screenshot-undo; }}
-    Ctrl+Shift+Z {{ screenshot-redo; }}
-    Escape {{ screenshot-cancel; }}
-    Return {{ screenshot-confirm; }}
 }}
 """

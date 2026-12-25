@@ -1,16 +1,18 @@
 use std::str::FromStr as _;
 
 use knuffel::errors::DecodeError;
+use smithay::input::keyboard::Keysym;
 
-use crate::utils::{Flag, MergeWith};
-use crate::{Color, FloatOrInt};
+use crate::binds::decode_screenshot_editor_action;
+use crate::utils::{expect_only_children, Flag, MergeWith};
+use crate::{Action, Bind, BoundAction, Color, FloatOrInt, Key, Modifiers, Trigger};
 
 /// Screenshot UI settings.
 ///
 /// Configured through the `screenshot {}` section. These values describe the
 /// appearance and starting parameters of the screenshot editor; the current
 /// tool, color, width and zoom of an open session live in the editor itself.
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ScreenshotConfig {
     pub toolbar: ScreenshotToolbar,
     pub tooltips: ScreenshotTooltips,
@@ -25,6 +27,24 @@ pub struct ScreenshotConfig {
     pub blur: ScreenshotBlur,
     pub magnifier: ScreenshotMagnifier,
     pub axes: ScreenshotAxes,
+    pub binds: Vec<Bind>,
+}
+
+impl Default for ScreenshotConfig {
+    fn default() -> Self {
+        Self {
+            toolbar: ScreenshotToolbar::default(),
+            tooltips: ScreenshotTooltips::default(),
+            selection: ScreenshotSelection::default(),
+            brush: ScreenshotBrush::default(),
+            arrow: ScreenshotBrush::default(),
+            rectangle: ScreenshotBrush::default(),
+            blur: ScreenshotBlur::default(),
+            magnifier: ScreenshotMagnifier::default(),
+            axes: ScreenshotAxes::default(),
+            binds: default_binds(),
+        }
+    }
 }
 
 #[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
@@ -47,6 +67,8 @@ pub struct ScreenshotConfigPart {
     pub magnifier: Option<ScreenshotMagnifierPart>,
     #[knuffel(child)]
     pub axes: Option<ScreenshotAxesPart>,
+    #[knuffel(child)]
+    pub binds: Option<ScreenshotBinds>,
 }
 
 impl ScreenshotConfigPart {
@@ -118,7 +140,351 @@ impl MergeWith<ScreenshotConfigPart> for ScreenshotConfig {
             magnifier,
             axes
         );
+
+        if let Some(part) = &part.binds {
+            // Remove existing binds matching any new bind.
+            self.binds
+                .retain(|bind| !part.0.iter().any(|new| new.key.conflicts_with(&bind.key)));
+            // Add all new binds.
+            self.binds.extend(part.0.iter().cloned());
+        }
     }
+}
+
+/// Keybindings active only while the screenshot editor UI is open.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct ScreenshotBinds(pub Vec<Bind>);
+
+fn default_binds() -> Vec<Bind> {
+    const fn bind(trigger: Keysym, modifiers: Modifiers, action: Action) -> Bind {
+        Bind {
+            key: Key {
+                trigger: Trigger::Keysym(trigger),
+                modifiers,
+            },
+            action: BoundAction::Press(action),
+            repeat: false,
+            pass_through: None,
+            cooldown: None,
+            allow_when_locked: true,
+            allow_inhibiting: false,
+            hotkey_overlay_title: None,
+        }
+    }
+
+    vec![
+        bind(Keysym::Escape, Modifiers::empty(), Action::CancelScreenshot),
+        bind(
+            Keysym::Return,
+            Modifiers::empty(),
+            Action::ConfirmScreenshot {
+                write_to_disk: true,
+                format: None,
+                quality: None,
+            },
+        ),
+        bind(
+            Keysym::c,
+            Modifiers::CTRL,
+            Action::ConfirmScreenshot {
+                write_to_disk: false,
+                format: None,
+                quality: None,
+            },
+        ),
+        bind(
+            Keysym::p,
+            Modifiers::empty(),
+            Action::ScreenshotTogglePointer,
+        ),
+        bind(
+            Keysym::space,
+            Modifiers::empty(),
+            Action::ConfirmScreenshot {
+                write_to_disk: true,
+                format: None,
+                quality: None,
+            },
+        ),
+    ]
+}
+
+impl<S> knuffel::Decode<S> for ScreenshotBinds
+where
+    S: knuffel::traits::ErrorSpan,
+{
+    fn decode_node(
+        node: &knuffel::ast::SpannedNode<S>,
+        ctx: &mut knuffel::decode::Context<S>,
+    ) -> Result<Self, DecodeError<S>> {
+        expect_only_children(node, ctx);
+
+        let mut nodes: Vec<&knuffel::ast::SpannedNode<S>> = Vec::new();
+        let mut binds: Vec<Bind> = Vec::new();
+
+        for child in node.children() {
+            match decode_screenshot_bind(child, ctx) {
+                Err(e) => {
+                    ctx.emit_error(e);
+                }
+                Ok(bind) => {
+                    let conflict = binds
+                        .iter()
+                        .position(|prev| prev.key.conflicts_with(&bind.key));
+                    if let Some(idx) = conflict {
+                        ctx.emit_error(DecodeError::missing(
+                            nodes[idx],
+                            "keybind first defined here",
+                        ));
+                        ctx.emit_error(DecodeError::unexpected(
+                            &child.node_name,
+                            "keybind",
+                            if binds[idx].key == bind.key {
+                                "duplicate keybind later defined here"
+                            } else {
+                                "conflicting keybind later defined here"
+                            },
+                        ));
+                    } else {
+                        nodes.push(child);
+                        binds.push(bind);
+                    }
+                }
+            }
+        }
+
+        Ok(Self(binds))
+    }
+}
+
+fn decode_screenshot_bind<S: knuffel::traits::ErrorSpan>(
+    node: &knuffel::ast::SpannedNode<S>,
+    ctx: &mut knuffel::decode::Context<S>,
+) -> Result<Bind, DecodeError<S>> {
+    if let Some(type_name) = &node.type_name {
+        ctx.emit_error(DecodeError::unexpected(
+            type_name,
+            "type name",
+            "no type name expected for this node",
+        ));
+    }
+
+    for val in node.arguments.iter() {
+        ctx.emit_error(DecodeError::unexpected(
+            &val.literal,
+            "argument",
+            "no arguments expected for this node",
+        ));
+    }
+
+    let key = node
+        .node_name
+        .parse::<Key>()
+        .map_err(|e| DecodeError::conversion(&node.node_name, e.wrap_err("invalid keybind")))?;
+
+    let mut repeat = None;
+    let mut repeat_node = None;
+    let mut allow_inhibiting = false;
+    let mut hotkey_overlay_title = None;
+    for (name, val) in &node.properties {
+        match &***name {
+            "repeat" => {
+                repeat = Some(knuffel::traits::DecodeScalar::decode(val, ctx)?);
+                repeat_node = Some(name);
+            }
+            "allow-inhibiting" => {
+                allow_inhibiting = knuffel::traits::DecodeScalar::decode(val, ctx)?;
+            }
+            "hotkey-overlay-title" => {
+                hotkey_overlay_title = Some(knuffel::traits::DecodeScalar::decode(val, ctx)?);
+            }
+            name_str => {
+                ctx.emit_error(DecodeError::unexpected(
+                    name,
+                    "property",
+                    format!("unexpected property `{}`", name_str.escape_default()),
+                ));
+            }
+        }
+    }
+
+    let dummy = Bind {
+        key,
+        action: BoundAction::Press(Action::CancelScreenshot),
+        repeat: false,
+        pass_through: None,
+        cooldown: None,
+        allow_when_locked: true,
+        allow_inhibiting,
+        hotkey_overlay_title: None,
+    };
+
+    let mut direct_action: Option<Action> = None;
+    let mut press_action: Option<Action> = None;
+    let mut release_action: Option<Action> = None;
+
+    let decode_action = |ctx: &mut knuffel::decode::Context<S>,
+                         child: &knuffel::ast::SpannedNode<S>| {
+        match decode_screenshot_editor_action(child, ctx) {
+            Ok(action) => Some(action),
+            Err(e) => {
+                ctx.emit_error(e);
+                None
+            }
+        }
+    };
+
+    for child in node.children() {
+        let child_name: &str = child.node_name.as_ref();
+
+        if child_name == "press" || child_name == "release" {
+            let slot = if child_name == "press" {
+                &mut press_action
+            } else {
+                &mut release_action
+            };
+
+            if slot.is_some() {
+                ctx.emit_error(DecodeError::unexpected(
+                    &child.node_name,
+                    "section",
+                    format!("duplicate {child_name} section"),
+                ));
+                continue;
+            }
+
+            if direct_action.is_some() {
+                ctx.emit_error(DecodeError::unexpected(
+                    &child.node_name,
+                    "section",
+                    "cannot mix direct actions with press/release sections",
+                ));
+                continue;
+            }
+
+            let mut children = child.children();
+            let Some(action_child) = children.next() else {
+                ctx.emit_error(DecodeError::missing(
+                    child,
+                    format!("expected an action for this {child_name} section"),
+                ));
+                continue;
+            };
+
+            for unwanted_child in children {
+                ctx.emit_error(DecodeError::unexpected(
+                    unwanted_child,
+                    "node",
+                    "only one action is allowed per keybind",
+                ));
+            }
+
+            *slot = decode_action(ctx, action_child);
+        } else {
+            if direct_action.is_some() {
+                ctx.emit_error(DecodeError::unexpected(
+                    &child.node_name,
+                    "node",
+                    "only one action is allowed per keybind",
+                ));
+                continue;
+            }
+
+            if press_action.is_some() || release_action.is_some() {
+                ctx.emit_error(DecodeError::unexpected(
+                    &child.node_name,
+                    "node",
+                    "cannot mix direct actions with press/release sections",
+                ));
+                continue;
+            }
+
+            direct_action = decode_action(ctx, child);
+        }
+    }
+
+    let press_action = press_action.or(direct_action);
+    let is_hold_press = matches!(
+        press_action,
+        Some(Action::ScreenshotMoveSelectionHold | Action::ScreenshotAxesHold)
+    );
+
+    if matches!(
+        release_action,
+        Some(Action::ScreenshotMoveSelectionHold | Action::ScreenshotAxesHold)
+    ) {
+        ctx.emit_error(DecodeError::unexpected(
+            node,
+            "bind",
+            "hold actions cannot be used in release sections",
+        ));
+        release_action = None;
+    }
+
+    if (release_action.is_some() || is_hold_press) && key.trigger.is_scroll() {
+        ctx.emit_error(DecodeError::unexpected(
+            node,
+            "bind",
+            if release_action.is_some() {
+                "release sections are not supported for scroll binds"
+            } else {
+                "hold actions are not supported for scroll binds"
+            },
+        ));
+        release_action = None;
+    }
+
+    if let Some(node) = repeat_node {
+        if repeat == Some(true) && press_action.is_none() && release_action.is_some() {
+            ctx.emit_error(DecodeError::unexpected(
+                node,
+                "property",
+                "release-only binds cannot repeat",
+            ));
+        }
+        if repeat == Some(true) && is_hold_press {
+            ctx.emit_error(DecodeError::unexpected(
+                node,
+                "property",
+                "hold actions cannot repeat",
+            ));
+        }
+    }
+
+    let repeat = match repeat {
+        Some(value) => value,
+        None => release_action.is_none() && !is_hold_press,
+    };
+
+    let action = match (press_action, release_action) {
+        (Some(press), Some(release)) => BoundAction::Both { press, release },
+        (Some(press), None) => BoundAction::Press(press),
+        (None, Some(release)) => BoundAction::Release(release),
+        (None, None) => {
+            let has_section = node.children().any(|child| {
+                let name = child.node_name.as_ref();
+                name == "press" || name == "release"
+            });
+            if !has_section {
+                ctx.emit_error(DecodeError::missing(
+                    node,
+                    "expected an action for this keybind",
+                ));
+            }
+            return Ok(dummy);
+        }
+    };
+
+    Ok(Bind {
+        key,
+        action,
+        repeat,
+        pass_through: None,
+        cooldown: None,
+        allow_when_locked: true,
+        allow_inhibiting,
+        hotkey_overlay_title,
+    })
 }
 
 /// The screen edge the toolbar sticks to.

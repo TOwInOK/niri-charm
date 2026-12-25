@@ -116,8 +116,11 @@ fn region_frame_fixed_across_zoom_overview_workspace_and_excluded_from_capture()
         expected
     );
     f.niri_state().toggle_overview();
-    f.niri_state()
-        .do_action(niri_config::Action::FocusWorkspaceDown, false);
+    f.niri_state().do_action(
+        niri_config::Action::FocusWorkspaceDown(false),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     f.niri_complete_animations();
     assert_eq!(
         magenta_positions(&frame_pixels(&mut f, &output, None)),
@@ -140,7 +143,7 @@ fn region_frame_fixed_across_zoom_overview_workspace_and_excluded_from_capture()
     );
     // The screenshot UI samples Output textures, not ScreenCapture textures.
     f.niri_state()
-        .open_screenshot_ui(false, None, niri_ipc::ScreenshotTool::Select);
+        .open_screenshot_ui(false, true, None, niri_ipc::ScreenshotTool::Select);
     let state = f.niri_state();
     let (_, screenshot) = state
         .backend
@@ -278,6 +281,62 @@ fn region_selection_cancel_and_output_removal_resolve_pending_request() {
     f.state.server.dispatch();
     assert!(rx.try_recv().unwrap().is_none());
     assert!(!f.niri().seat.get_pointer().unwrap().is_grabbed());
+}
+
+#[test]
+fn region_selection_delivers_pending_release_bind() {
+    use smithay::backend::input::{InputEvent, KeyState};
+
+    use crate::tests::test_input_backend::{TestInputBackend, TestKeyboardKeyEvent};
+
+    let config = niri_config::Config::parse_mem(
+        r#"
+        animations { off; }
+        hotkey-overlay { skip-at-startup; }
+        binds {
+            Z {
+                press { zoom-hold 2.0; }
+                release { zoom-hold-release; }
+            }
+        }
+        "#,
+    )
+    .unwrap();
+    let mut f = Fixture::with_config(config);
+    f.add_output(1, (800, 600));
+    let output = f.niri_output(1);
+    f.niri_state().move_cursor(Point::from((100., 100.)));
+
+    let send_key = |f: &mut Fixture, state| {
+        f.niri_state()
+            .process_input_event::<TestInputBackend>(InputEvent::Keyboard {
+                event: TestKeyboardKeyEvent {
+                    time: InputTime::from_micros(0),
+                    code: 52u32.into(), // Z
+                    state,
+                    count: 1,
+                },
+            });
+    };
+
+    send_key(&mut f, KeyState::Pressed);
+    assert!(f.niri().zoom_hold.is_some());
+    assert_eq!(
+        f.niri().layout.monitor_for_output(&output).unwrap().zoom().level(),
+        2.
+    );
+
+    let (tx, rx) = async_channel::bounded(1);
+    f.niri_state().start_region_selection(tx).unwrap();
+    send_key(&mut f, KeyState::Released);
+
+    assert!(f.niri().zoom_hold.is_none());
+    assert_eq!(
+        f.niri().layout.monitor_for_output(&output).unwrap().zoom().level(),
+        1.
+    );
+    assert!(f.niri().region_selection.is_some());
+    drop(rx);
 }
 
 #[test]

@@ -177,6 +177,32 @@ input {
 >
 > These settings are picked up by some other programs too, like GDM.
 
+> [!TIP]
+>
+> <sup>Since: next release</sup>
+>
+> If you prefer to switch layouts with a modifier combo like <kbd>Alt</kbd><kbd>Shift</kbd>, consider using a niri release bind instead of an xkb option.
+> A niri bind still lets applications use <kbd>Alt</kbd><kbd>Shift</kbd><kbd>X</kbd> hotkeys.
+>
+> ```kdl
+> input {
+>     keyboard {
+>         xkb {
+>             layout "us,ru"
+>             // Do not put grp:alt_shift_toggle here.
+>             options "compose:ralt,ctrl:nocaps"
+>         }
+>     }
+> }
+>
+> binds {
+>     // Instead, use a niri release bind.
+>     Alt+Shift {
+>         release { switch-layout "next"; }
+>     }
+> }
+> ```
+
 When using multiple layouts, niri can remember the current layout globally (the default) or per-window.
 You can control this with the `track-layout` option.
 
@@ -230,6 +256,9 @@ For flags like `tap`, omit them or comment them out to disable the setting.
 A few settings are common between input devices:
 
 - `off`: if set, no events will be sent from this device.
+
+> [!TIP]
+> <sup>Since: next release</sup> For touchpads, you can also toggle them on/off at runtime using the [`toggle-touchpad` action](./Configuration:-Key-Bindings.md#toggle-touchpad), without editing the config.
 
 A few settings are common between `touchpad`, `mouse`, `trackpoint`, and `trackball`:
 
@@ -363,6 +392,15 @@ input {
 input {
     // Allow focus-follows-mouse only when it will not scroll the view.
     focus-follows-mouse max-scroll-amount="0%"
+}
+```
+
+<sup>Since: next release</sup> You can optionally set `outputs-only`.
+When true, focus only changes between monitors, instead of individual windows.
+
+```kdl
+input {
+    focus-follows-mouse outputs-only=true
 }
 ```
 

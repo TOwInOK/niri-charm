@@ -15,7 +15,7 @@ Desktop zoom magnifies existing textures without changing output scale, window g
     <td width="50%" valign="top">
       <a href="./img/zoom-hold.webp"><img src="./img/zoom-hold.webp" alt="1×, 2×, held 4×, restored 2×, then reset to 1×" width="100%"></a>
       <h4>Hold, then restore</h4>
-      <p>1× → 2× → hold 4× → release to 2× → reset 1×. Here <code>F8</code> triggers <code>zoom 4.0 hold=true</code>.</p>
+      <p>1× → 2× → hold 4× → release to 2× → reset 1×. Here <code>F8</code> triggers <code>zoom-hold 4.0</code> / <code>zoom-hold-release</code>.</p>
       <p><a href="#hold-and-restore">Hold bindings</a></p>
     </td>
   </tr>
@@ -42,12 +42,18 @@ No zoom bindings are enabled by default. Merge these examples into your `binds` 
 ```kdl
 binds {
     Mod+Z repeat=false { zoom 2.0; }
-    Mod+X repeat=false { zoom 4.0 hold=true; }
+    Mod+X {
+        press { zoom-hold 4.0; }
+        release { zoom-hold-release; }
+    }
     Mod+0 { reset-zoom; }
     Mod+WheelScrollUp { zoom-in; }
     Mod+WheelScrollDown { zoom-out; }
     Mod+L repeat=false { zoom-lock; }
-    Mod+Shift+L repeat=false { zoom-lock hold=true; }
+    Mod+Shift+L {
+        press { zoom-lock-hold; }
+        release { zoom-lock-hold-release; }
+    }
 }
 ```
 
@@ -82,13 +88,13 @@ While locked:
 
 ### Hold and restore
 
-- `zoom 4.0 hold=true`: press for 4×; release to restore the saved target level and, when unlocked, focal position on the original output.
-- Add `lock=true` to lock around the pointer during the hold and restore the earlier lock state on release.
-- `zoom-lock hold=true`: temporarily invert the lock, then restore it.
+- `press { zoom-hold 4.0; } release { zoom-hold-release; }`: press for 4×; release to restore the saved target level and, when unlocked, focal position on the original output.
+- Add `lock=true` to `zoom-hold` to lock around the pointer during the hold and restore the earlier lock state on release.
+- `press { zoom-lock-hold; } release { zoom-lock-hold-release; }`: temporarily invert the lock, then restore it.
 
 Normal zoom controls work during a hold. Pointer interaction or another command can interrupt restoration. For overlapping locking holds, the latest press wins; releasing it reapplies any remaining override, and the last release restores the original lock.
 
-Hold actions require a release-capable binding: **no wheel triggers or IPC**.
+Hold bindings use upstream `press` / `release` sections and are rejected on scroll triggers.
 
 ### Default configuration
 

@@ -401,7 +401,10 @@ fn rectangle_axis_hold_reanchors_without_finishing_figure() {
     select(&mut f, &output, (0, 0), (959, 719));
     let (size, original) = capture(&mut f);
     f.niri().screenshot_ui.set_tool(Tool::Rectangle);
-    let key = 42u32.into();
+    let key = niri_config::Key {
+        trigger: niri_config::Trigger::Keysym(smithay::input::keyboard::Keysym::Shift_L),
+        modifiers: niri_config::Modifiers::empty(),
+    };
     let ui = &mut f.niri().screenshot_ui;
     ui.begin_axes_hold(key);
     assert!(ui.pointer_down(output.clone(), (200, 200).into(), None, false));
@@ -430,7 +433,7 @@ fn axes_corner_does_not_cut_diagonal_and_cancel_discards_shape() {
     select(&mut f, &output, (0, 0), (959, 719));
     let (size, original) = capture(&mut f);
     f.niri().screenshot_ui.set_tool(Tool::Draw);
-    command(&mut f, Action::ScreenshotToggleAxes(false));
+    command(&mut f, Action::ScreenshotToggleAxes);
     gesture(&mut f, &output, &[(300, 400), (450, 402), (297, 300)]);
     let (_, pixels) = capture(&mut f);
     assert!(near(px(size, &pixels, 380, 400), [255, 0, 0, 255], 2));
@@ -518,13 +521,13 @@ fn shapes_and_guides_preserve_frozen_coordinates_across_scale_and_rotation() {
         select(&mut f, &output, (100, 200), (600, 600));
         let (size, original) = capture(&mut f);
         f.niri().screenshot_ui.set_tool(Tool::Arrow);
-        command(&mut f, Action::ScreenshotToggleAxes(false));
+        command(&mut f, Action::ScreenshotToggleAxes);
         gesture(&mut f, &output, &[(200, 300), (500, 330)]);
         let (_, arrow) = capture(&mut f);
         assert!(near(px(size, &arrow, 250, 100), [255, 0, 0, 255], 2));
         assert_eq!(px(size, &arrow, 250, 130), px(size, &original, 250, 130));
         f.niri().screenshot_ui.set_tool(Tool::Rectangle);
-        command(&mut f, Action::ScreenshotToggleAxes(false));
+        command(&mut f, Action::ScreenshotToggleAxes);
         gesture(&mut f, &output, &[(200, 400), (500, 550)]);
         let (_, rectangle) = capture(&mut f);
         assert!(near(px(size, &rectangle, 250, 200), [255, 0, 0, 255], 2));
@@ -532,7 +535,7 @@ fn shapes_and_guides_preserve_frozen_coordinates_across_scale_and_rotation() {
             px(size, &rectangle, 250, 250),
             px(size, &original, 250, 250)
         );
-        command(&mut f, Action::ScreenshotToggleAxes(false));
+        command(&mut f, Action::ScreenshotToggleAxes);
         f.niri()
             .screenshot_ui
             .pointer_motion((400, 350).into(), None);
@@ -554,7 +557,10 @@ fn axes_holds_end_on_device_removal_without_changing_toggle() {
     select(&mut f, &output, (0, 0), (959, 719));
     for toggled in [false, true] {
         command(&mut f, Action::ScreenshotSetAxes { enabled: toggled });
-        f.niri().screenshot_ui.begin_axes_hold(42u32.into());
+        f.niri().screenshot_ui.begin_axes_hold(niri_config::Key {
+            trigger: niri_config::Trigger::Keysym(smithay::input::keyboard::Keysym::Shift_L),
+            modifiers: niri_config::Modifiers::empty(),
+        });
         f.niri()
             .screenshot_ui
             .set_axes_hold(HoldButton::Pointer(273), true);
@@ -588,7 +594,14 @@ fn axes_hold_ends_when_virtual_pointer_is_destroyed_without_release() {
 
     let mut f = set_up(&format!(
         r#"{CONFIG}
-        binds {{ MouseRight {{ screenshot-toggle-axes hold=true; }}; }}"#
+        screenshot {{
+            binds {{
+                MouseRight {{
+                    press {{ screenshot-axes-hold; }}
+                    release {{ screenshot-axes-hold-release; }}
+                }}
+            }}
+        }}"#
     ));
     let output = f.niri_output(1);
     let id = f.add_client();

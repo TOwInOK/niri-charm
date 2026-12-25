@@ -2,7 +2,7 @@
 {
   description = "Niri Charm: niri with procedural knitted borders.";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+  inputs.nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
 
   outputs =
     {
@@ -16,9 +16,10 @@
           lib,
           cairo,
           dbus,
-          libGL,
-          libdisplay-info_0_3,
+          libglvnd,
+          libdisplay-info,
           libinput,
+          eudev,
           seatd,
           libxkbcommon,
           libgbm,
@@ -27,7 +28,7 @@
           pipewire,
           pkg-config,
           rustPlatform,
-          systemd,
+          systemdLibs,
           wayland,
           withDbus ? true,
           withSystemd ? true,
@@ -45,6 +46,7 @@
               ./niri-config
               ./niri-ipc
               ./niri-visual-tests
+              ./tools/visual-generator
               ./resources
               ./src
               ./Cargo.toml
@@ -80,9 +82,8 @@
 
           buildInputs = [
             cairo
-            dbus
-            libGL
-            libdisplay-info_0_3
+            libglvnd
+            libdisplay-info
             libinput
             seatd
             libxkbcommon
@@ -93,7 +94,9 @@
           ++ lib.optional (withDbus || withScreencastSupport || withSystemd) dbus
           ++ lib.optional withScreencastSupport pipewire
           # Also includes libudev
-          ++ lib.optional withSystemd systemd;
+          ++ lib.optional withSystemd systemdLibs
+          # Alternative libudev implementation
+          ++ lib.optional (!withSystemd) eudev;
 
           buildFeatures =
             lib.optional withDbus "dbus"

@@ -133,7 +133,10 @@ Toggle 2× with `Mod+Z`, hold `Mod+X` for temporary zoom, or use `Mod` + mouse w
 ```kdl
 binds {
     Mod+Z { zoom 2.0; }
-    Mod+X { zoom 2.0 hold=true; }
+    Mod+X {
+        press { zoom-hold 2.0; }
+        release { zoom-hold-release; }
+    }
     Mod+Shift+Z { zoom-lock; }
     Mod+0 { reset-zoom; }
     Mod+WheelScrollUp { zoom-in; }
@@ -152,12 +155,17 @@ screenshot-format "png" // or "webp" / "avif"; clipboard always uses PNG
 
 binds {
     Print { screenshot; }
-    Ctrl+Z { screenshot-undo; }
-    Ctrl+Shift+Z { screenshot-redo; }
-    Ctrl+C { confirm-screenshot write-to-disk=false; }
-    Ctrl+S { confirm-screenshot; }
-    Return { screenshot-confirm; }
-    Escape { screenshot-cancel; }
+}
+
+screenshot {
+    binds {
+        Ctrl+Z { screenshot-undo; }
+        Ctrl+Shift+Z { screenshot-redo; }
+        Ctrl+C { confirm-screenshot write-to-disk=false; }
+        Ctrl+S { confirm-screenshot; }
+        Return { screenshot-confirm; }
+        Escape { screenshot-cancel; }
+    }
 }
 ```
 

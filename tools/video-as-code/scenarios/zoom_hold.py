@@ -21,7 +21,7 @@ def main() -> None:
         _ = base.write_text(demo.profile.config(), encoding="utf-8")
         config = Path(directory) / "config.kdl"
         _ = config.write_text(
-            'include "base.kdl"\nbinds { F8 repeat=false { zoom 4.0 hold=true; }; }\n',
+            'include "base.kdl"\nbinds { F8 { press { zoom-hold 4.0; }; release { zoom-hold-release; }; }; }\n',
             encoding="utf-8",
         )
         demo.action("load-config-file", "--path", str(config))

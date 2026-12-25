@@ -2,6 +2,7 @@ pub mod background_effect;
 mod compositor;
 pub mod image_copy_capture;
 mod layer_shell;
+pub mod virtual_keyboard;
 mod xdg_shell;
 
 use std::fs::File;
@@ -14,19 +15,24 @@ use std::time::Duration;
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::drm::DrmNode;
 use smithay::backend::input::{InputEvent, TabletToolDescriptor};
+use smithay::backend::renderer::utils::with_renderer_surface_state;
 use smithay::desktop::{PopupKind, PopupManager};
 use smithay::input::dnd::{self, DnDGrab, DndGrabHandler, DndTarget};
-use smithay::input::pointer::{self, CursorIcon, CursorImageStatus, Focus, PointerHandle};
+use smithay::input::pointer::{
+    self, CursorIcon, CursorImageStatus, Focus, PointerGrab, PointerHandle,
+};
 use smithay::input::tablet::TabletSeatHandler;
 use smithay::input::{keyboard, Seat, SeatHandler, SeatState};
 use smithay::output::Output;
 use smithay::reexports::rustix::fs::{fcntl_setfl, OFlags};
+use smithay::reexports::wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1;
 use smithay::reexports::wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1;
 use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
+use smithay::reexports::wayland_server::protocol::wl_pointer::WlPointer;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::Resource;
 use smithay::utils::{Logical, Point, Rectangle, Serial};
-use smithay::wayland::compositor::{get_parent, with_states};
+use smithay::wayland::compositor::{get_parent, with_states, SubsurfaceCachedState};
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier};
 use smithay::wayland::drm_lease::{
     DrmLease, DrmLeaseBuilder, DrmLeaseHandler, DrmLeaseRequest, DrmLeaseState, LeaseRejected,
@@ -40,8 +46,9 @@ use smithay::wayland::keyboard_shortcuts_inhibit::{
 };
 use smithay::wayland::output::OutputHandler;
 use smithay::wayland::pointer_constraints::{
-    with_pointer_constraint, ConstraintRemove, PointerConstraintsHandler,
+    with_pointer_constraint, ConstraintRemove, PointerConstraint, PointerConstraintsHandler,
 };
+use smithay::wayland::pointer_warp::PointerWarpHandler;
 use smithay::wayland::security_context::{
     SecurityContext, SecurityContextHandler, SecurityContextListenerSource,
 };
@@ -62,15 +69,17 @@ use smithay::wayland::session_lock::{
     LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker,
 };
 use smithay::wayland::text_input::TextInputActivation;
+use smithay::wayland::virtual_pointer::{VirtualPointerBackend, VirtualPointerHandler};
 use smithay::wayland::xdg_activation::{
     XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
 };
 
 pub use crate::handlers::xdg_shell::KdeDecorationsModeState;
 use crate::input::click_grab::ClickGrab;
+use crate::input::has_bind_shadowing_xx_hotkey;
 use crate::layout::workspace::WorkspaceId;
 use crate::layout::{ActivateWindow, LayoutElement};
-use crate::niri::{DndIcon, NewClient, State};
+use crate::niri::{ClientState, DndIcon, LockState, NewClient, State};
 use crate::protocols::ext_workspace::{self, ExtWorkspaceHandler, ExtWorkspaceManagerState};
 use crate::protocols::foreign_toplevel::{
     self, ForeignToplevelHandler, ForeignToplevelManagerState,
@@ -79,11 +88,7 @@ use crate::protocols::gamma_control::{GammaControlHandler, GammaControlManagerSt
 use crate::protocols::mutter_x11_interop::MutterX11InteropHandler;
 use crate::protocols::output_management::{OutputManagementHandler, OutputManagementManagerState};
 use crate::protocols::screencopy::{Screencopy, ScreencopyHandler, ScreencopyManagerState};
-use crate::protocols::virtual_pointer::{
-    VirtualPointer, VirtualPointerAxisEvent, VirtualPointerButtonEvent, VirtualPointerHandler,
-    VirtualPointerInputBackend, VirtualPointerManagerState, VirtualPointerMotionAbsoluteEvent,
-    VirtualPointerMotionEvent,
-};
+use crate::protocols::xx_hotkey::{XxHotkeyHandler, XxHotkeyManagerState};
 use crate::utils::{output_size, send_scale_transform};
 
 pub const XDG_ACTIVATION_TOKEN_TIMEOUT: Duration = Duration::from_secs(10);
@@ -116,16 +121,7 @@ impl SeatHandler for State {
     }
 
     fn led_state_changed(&mut self, _seat: &Seat<Self>, led_state: keyboard::LedState) {
-        let keyboards = self
-            .niri
-            .devices
-            .iter()
-            .filter(|device| device.has_capability(input::DeviceCapability::Keyboard))
-            .cloned();
-
-        for mut keyboard in keyboards {
-            keyboard.led_update(led_state.into());
-        }
+        self.update_keyboard_leds(led_state);
     }
 
     fn click_grab(
@@ -237,6 +233,132 @@ impl PointerConstraintsHandler for State {
     }
 }
 
+impl PointerWarpHandler for State {
+    fn warp_pointer(
+        &mut self,
+        surface: WlSurface,
+        pointer: WlPointer,
+        pos: Point<f64, Logical>,
+        serial: Serial,
+    ) {
+        let handle = self.niri.seat.get_pointer().unwrap();
+        if self.niri.tablet_cursor_location.is_some()
+            || PointerHandle::from_resource(&pointer).as_ref() != Some(&handle)
+            || handle.last_enter() != Some(serial)
+        {
+            return;
+        }
+
+        // Accept any surface in the subsurface tree of the pointer focus.
+        let Some(focused) = handle.current_focus() else {
+            return;
+        };
+        let (focused_root, focused_offset) = subsurface_root_and_offset(&focused);
+        let (target_root, target_offset) = subsurface_root_and_offset(&surface);
+        if focused_root != target_root {
+            return;
+        }
+
+        let Some(size) = with_renderer_surface_state(&surface, |s| s.surface_size()).flatten()
+        else {
+            return;
+        };
+        let size = size.to_f64();
+        if !(0. <= pos.x && pos.x < size.w && 0. <= pos.y && pos.y < size.h) {
+            return;
+        }
+
+        // ClickGrab pins the focus origin from the click, and clients receive coordinates
+        // relative to it, so use that origin and click output during an implicit grab. Otherwise,
+        // look up the origin afresh since pointer_contents is not refreshed during transitions.
+        let click_start = handle
+            .with_grab(|_, grab| {
+                grab.downcast_ref::<ClickGrab<Self>>()
+                    .map(|grab| grab.start_data().clone())
+            })
+            .flatten();
+        let in_click_grab = click_start.is_some();
+        let (focus, ref_loc) = match click_start {
+            Some(start) => (start.focus, start.location),
+            None => {
+                let loc = handle.current_location();
+                (self.niri.contents_under(loc).surface, loc)
+            }
+        };
+        let Some((_, focused_origin)) = focus.filter(|(focus, _)| *focus == focused) else {
+            return;
+        };
+        let target = focused_origin - focused_offset + target_offset + pos;
+
+        let under = self.niri.contents_under(target);
+        let target_surface = under.surface.as_ref().map(|(surface, _)| surface);
+
+        // Check that we're not trying to warp outside an active pointer constraint.
+        let allowed = with_pointer_constraint(&focused, &handle, |constraint| {
+            let Some(constraint) = constraint.filter(|c| c.is_active()) else {
+                return true;
+            };
+            match &*constraint {
+                PointerConstraint::Locked(_) => false,
+                PointerConstraint::Confined(confine) => {
+                    // A surface with pointer confinement can have an input-region hole in the
+                    // middle which a confinement region check can miss. Check the point contents
+                    // surface to catch this.
+                    if target_surface != Some(&focused) {
+                        return false;
+                    };
+
+                    let local = (target - focused_origin).to_i32_round();
+                    confine.region().is_none_or(|region| region.contains(local))
+                }
+            }
+        });
+        if !allowed {
+            return;
+        }
+
+        // Check that we're not trying to warp to a different output (when part of a surface is
+        // off-screen).
+        let Some((ref_output, _)) = self.niri.output_under(ref_loc) else {
+            return;
+        };
+        if under.output.as_ref() != Some(ref_output) {
+            return;
+        }
+
+        // Outside an implicit grab the warp changes pointer focus, so it must not land on
+        // another client, on compositor UI or outside the input region.
+        if !in_click_grab {
+            let Some(target_surface) = target_surface else {
+                return;
+            };
+            if target_surface.client() != focused.client() {
+                return;
+            }
+        }
+
+        self.move_cursor(target);
+    }
+}
+
+/// Returns the root of the subsurface tree and the surface offset relative to it.
+fn subsurface_root_and_offset(surface: &WlSurface) -> (WlSurface, Point<f64, Logical>) {
+    let mut root = surface.clone();
+    let mut offset = Point::default();
+    while let Some(parent) = get_parent(&root) {
+        offset += with_states(&root, |states| {
+            states
+                .cached_state
+                .get::<SubsurfaceCachedState>()
+                .current()
+                .location
+                .to_f64()
+        });
+        root = parent;
+    }
+    (root, offset)
+}
+
 impl InputMethodHandler for State {
     fn new_popup(&mut self, surface: PopupSurface) {
         let popup = PopupKind::InputMethod(surface);
@@ -259,11 +381,20 @@ impl InputMethodHandler for State {
     fn popup_repositioned(&mut self, surface: PopupSurface) {
         let popup = PopupKind::InputMethod(surface);
         self.unconstrain_popup(&popup);
+
+        if let Some(output) = self.output_for_popup(&popup) {
+            self.niri.queue_redraw(&output.clone());
+        }
     }
 
     fn dismiss_popup(&mut self, surface: PopupSurface) {
         if let Some(parent) = surface.get_parent().map(|parent| parent.surface.clone()) {
-            let _ = PopupManager::dismiss_popup(&parent, &PopupKind::from(surface));
+            let popup = PopupKind::InputMethod(surface);
+            if let Some(output) = self.output_for_popup(&popup) {
+                self.niri.queue_redraw(&output.clone());
+            }
+
+            let _ = PopupManager::dismiss_popup(&parent, &popup);
         }
     }
 
@@ -485,6 +616,35 @@ impl SessionLockHandler for State {
         configure_lock_surface(&surface, &output);
         self.niri.new_lock_surface(surface, &output);
     }
+
+    fn lock_destroyed(&mut self, _lock: &ExtSessionLockV1) {
+        let _span = debug_span!("lock_destroyed").entered();
+
+        // The lock got destroyed before we sent it locked or finished. We need to clear it out,
+        // so as not to show the lock surface from this destroyed lock.
+        match &self.niri.lock_state {
+            LockState::Unlocked => {
+                // This cannot happen because it would imply the SessionLocker got dropped, and that
+                // stops this method from being reachable.
+                error!("unexpected Unlocked state");
+            }
+            LockState::Locked(_) => {
+                // This cannot happen for the same reason as above.
+                error!("unexpected Locked state");
+
+                // Just in case.
+                for output_state in self.niri.output_state.values_mut() {
+                    output_state.lock_surface = None;
+                }
+                self.niri.queue_redraw_all();
+            }
+            LockState::WaitingForSurfaces { .. } | LockState::Locking(_) => {
+                // We're still waiting for this lock, and there's no other lock (replacing a
+                // complete lock goes straight to Locked state). So, we can just cancel.
+                self.niri.unlock();
+            }
+        }
+    }
 }
 
 pub fn configure_lock_surface(surface: &LockSurface, output: &Output) {
@@ -614,7 +774,7 @@ impl ExtWorkspaceHandler for State {
             if let Some(output) = output {
                 self.niri.layout.focus_output(&output);
             }
-            self.niri.layout.switch_workspace(index);
+            self.niri.layout.switch_workspace(index, true);
             // No mouse warp: assuming the layer-shell bar workspaces use-case.
 
             // FIXME: granular
@@ -662,43 +822,18 @@ impl ScreencopyHandler for State {
 }
 
 impl VirtualPointerHandler for State {
-    fn virtual_pointer_manager_state(&mut self) -> &mut VirtualPointerManagerState {
-        &mut self.niri.virtual_pointer_state
-    }
-    fn destroy_virtual_pointer(&mut self, pointer: VirtualPointer) {
-        self.process_input_event(InputEvent::<VirtualPointerInputBackend>::DeviceRemoved {
-            device: pointer,
-        });
-    }
-
-    fn on_virtual_pointer_motion(&mut self, event: VirtualPointerMotionEvent) {
-        self.process_input_event(InputEvent::<VirtualPointerInputBackend>::PointerMotion { event });
-    }
-
-    fn on_virtual_pointer_motion_absolute(&mut self, event: VirtualPointerMotionAbsoluteEvent) {
-        self.process_input_event(
-            InputEvent::<VirtualPointerInputBackend>::PointerMotionAbsolute { event },
-        );
-    }
-
-    fn on_virtual_pointer_button(&mut self, event: VirtualPointerButtonEvent) {
-        self.process_input_event(InputEvent::<VirtualPointerInputBackend>::PointerButton { event });
-    }
-
-    fn on_virtual_pointer_axis(&mut self, event: VirtualPointerAxisEvent) {
-        self.process_input_event(InputEvent::<VirtualPointerInputBackend>::PointerAxis { event });
+    fn process_virtual_pointer_event(&mut self, event: InputEvent<VirtualPointerBackend>) {
+        self.process_input_event(event);
     }
 }
 
 impl DrmLeaseHandler for State {
-    fn drm_lease_state(&mut self, node: DrmNode) -> &mut DrmLeaseState {
+    fn drm_lease_state(&mut self, node: DrmNode) -> Option<&mut DrmLeaseState> {
         self.backend
             .tty()
-            .get_device_from_node(node)
-            .unwrap()
+            .get_device_from_node(node)?
             .drm_lease_state
             .as_mut()
-            .unwrap()
     }
 
     fn lease_request(
@@ -810,6 +945,26 @@ impl XdgActivationHandler for State {
             return true;
         }
 
+        // Touch has no enter event, so check against the last touch down instead.
+        let touch_last_down = seat.get_touch().and_then(|touch| touch.last_down());
+        if touch_last_down.is_some_and(|last_down| serial.is_no_older_than(&last_down)) {
+            return true;
+        }
+
+        // Check xx-hotkey serials that don't require an enter.
+        let Some(client_id) = data.client_id else {
+            return false;
+        };
+        let dh = &self.niri.display_handle;
+        let Ok(data) = dh.backend_handle().get_client_data(client_id) else {
+            return false;
+        };
+        let data = data.downcast_ref::<ClientState>().unwrap();
+
+        if data.can_create_xx_hotkey_activation_token(serial) {
+            return true;
+        }
+
         false
     }
 
@@ -867,3 +1022,23 @@ impl OutputManagementHandler for State {
 }
 
 impl MutterX11InteropHandler for State {}
+
+impl XxHotkeyHandler for State {
+    fn xx_hotkey_manager_state(&mut self) -> &mut XxHotkeyManagerState {
+        &mut self.niri.xx_hotkey_state
+    }
+
+    fn is_bound_by_compositor(&self, key: niri_config::Key) -> bool {
+        let config = self.niri.config.borrow();
+        #[cfg(feature = "dbus")]
+        let global_shortcuts = &self.niri.global_shortcuts_portal_binds;
+        let mod_key = self.backend.mod_key(&config);
+        has_bind_shadowing_xx_hotkey(
+            &config,
+            #[cfg(feature = "dbus")]
+            global_shortcuts,
+            mod_key,
+            key,
+        )
+    }
+}

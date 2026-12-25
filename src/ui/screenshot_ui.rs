@@ -5,10 +5,10 @@ use std::iter::zip;
 use std::rc::Rc;
 
 use anyhow::Context;
-use niri_config::{Action, Config, ModKey};
+use niri_config::{Action, Config, Key, ModKey};
 use niri_ipc::{ScreenshotColor as Color, ScreenshotTool as Tool, SizeChange};
 use smithay::backend::allocator::Fourcc;
-use smithay::backend::input::{Keycode, TouchSlot};
+use smithay::backend::input::TouchSlot;
 use smithay::backend::renderer::element::utils::{Relocate, RelocateRenderElement};
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture, Uniform};
@@ -69,10 +69,11 @@ pub enum ScreenshotUi {
         open_anim: Animation,
         clock: Clock,
         config: Rc<RefCell<Config>>,
+        send_notification: bool,
         path: Option<String>,
         pending_config: bool,
         mod_key: ModKey,
-        hold_key: Option<Keycode>,
+        hold_key: Option<Key>,
         axes: Axes,
     },
 }
@@ -168,6 +169,7 @@ impl ScreenshotUi {
         screenshots: HashMap<Output, [OutputScreenshot; 3]>,
         default_output: Output,
         show_pointer: bool,
+        send_notification: bool,
         path: Option<String>,
         tool: Tool,
         mod_key: ModKey,
@@ -262,6 +264,7 @@ impl ScreenshotUi {
             open_anim,
             clock: clock.clone(),
             config: config.clone(),
+            send_notification,
             path,
             pending_config: false,
             mod_key,
@@ -300,14 +303,14 @@ impl ScreenshotUi {
         true
     }
 
-    pub fn begin_axes_hold(&mut self, key: Keycode) {
+    pub fn begin_axes_hold(&mut self, key: Key) {
         if let Self::Open { axes, editor, .. } = self {
             axes.begin_hold(key, editor.pointer.as_ref().map(|(_, p)| *p));
             editor.axes_enabled = axes.enabled();
         }
     }
 
-    pub fn end_axes_hold(&mut self, key: Keycode) {
+    pub fn end_axes_hold(&mut self, key: Key) {
         if let Self::Open { axes, editor, .. } = self {
             axes.end_hold(key, editor.pointer.as_ref().map(|(_, p)| *p));
             editor.axes_enabled = axes.enabled();
@@ -339,7 +342,7 @@ impl ScreenshotUi {
         matches!(self, ScreenshotUi::Open { .. })
     }
 
-    pub fn begin_move_hold(&mut self, key: Keycode) {
+    pub fn begin_move_hold(&mut self, key: Key) {
         let Self::Open { hold_key, .. } = self else {
             return;
         };
@@ -349,7 +352,7 @@ impl ScreenshotUi {
         }
     }
 
-    pub fn end_move_hold(&mut self, key: Keycode) {
+    pub fn end_move_hold(&mut self, key: Key) {
         let Self::Open { hold_key, .. } = self else {
             return;
         };
@@ -357,6 +360,47 @@ impl ScreenshotUi {
             *hold_key = None;
             self.set_space_down(false);
         }
+    }
+
+    /// Clears any active move-selection hold or bare Space drag state.
+    pub fn clear_move_hold(&mut self) -> bool {
+        let Self::Open {
+            hold_key, editor, ..
+        } = self
+        else {
+            return false;
+        };
+        if hold_key.take().is_some() || editor.space_down {
+            self.set_space_down(false);
+            return true;
+        }
+        false
+    }
+
+    /// Updates Space-drag state from the physical Space key without clobbering
+    /// a `screenshot-move-selection-hold` session owned by another bind.
+    pub fn set_physical_space_down(&mut self, down: bool) {
+        if matches!(
+            self,
+            Self::Open {
+                hold_key: Some(_),
+                ..
+            }
+        ) {
+            return;
+        }
+        self.set_space_down(down);
+    }
+
+    /// Whether a bare Space bind should be suppressed so it can move the active drag origin.
+    pub fn suppresses_space_bind(&self) -> bool {
+        matches!(
+            self,
+            Self::Open {
+                interaction: Interaction::Selection(..),
+                ..
+            }
+        )
     }
 
     pub fn set_space_down(&mut self, down: bool) {
@@ -1071,14 +1115,17 @@ impl ScreenshotUi {
 
     fn update_shortcuts(editor: &mut Editor, config: &Config, key: ModKey) {
         let mut shortcuts: Vec<(Control, String)> = Vec::new();
-        for bind in &config.binds.0 {
-            let control = match &bind.action {
+        for bind in &config.screenshot.binds {
+            let Some(action) = bind.press_action() else {
+                continue;
+            };
+            let control = match action {
                 Action::ScreenshotTool { tool } => Some(Control::Tool(*tool)),
                 Action::ScreenshotTogglePalette => editor.color_tool().map(Control::Tool),
                 Action::ScreenshotUndo => Some(Control::Undo),
                 Action::ScreenshotRedo => Some(Control::Redo),
                 Action::ScreenshotTogglePointer => Some(Control::Pointer),
-                Action::ScreenshotToggleAxes(_) => Some(Control::Axes),
+                Action::ScreenshotToggleAxes => Some(Control::Axes),
                 Action::ConfirmScreenshot {
                     write_to_disk,
                     format: None,
@@ -1179,7 +1226,7 @@ impl ScreenshotUi {
                     | Action::ScreenshotContext { .. }
                     | Action::ScreenshotTogglePointer
                     | Action::ScreenshotSetPointer { .. }
-                    | Action::ScreenshotToggleAxes(_)
+                    | Action::ScreenshotToggleAxes
                     | Action::ScreenshotSetAxes { .. }
             )
         {
@@ -1187,7 +1234,7 @@ impl ScreenshotUi {
         }
         let mut result = None;
         match action {
-            Action::ScreenshotToggleAxes(false) => {
+            Action::ScreenshotToggleAxes => {
                 if let Self::Open { axes, editor, .. } = self {
                     axes.toggle(editor.pointer.as_ref().map(|(_, p)| *p));
                     editor.axes_enabled = axes.enabled();
@@ -1313,6 +1360,7 @@ impl ScreenshotUi {
                     if editor.palette_open {
                         editor.palette_open = false;
                         editor.focus = editor.focus.map(|_| Control::Tool(editor.tool));
+                        self.apply_pending_config();
                         return None;
                     }
                 }
@@ -1451,7 +1499,7 @@ impl ScreenshotUi {
             Control::Undo => self.undo(),
             Control::Redo => self.redo(),
             Control::Axes => {
-                self.execute_action(&Action::ScreenshotToggleAxes(false));
+                self.execute_action(&Action::ScreenshotToggleAxes);
             }
             Control::Pointer => self.toggle_pointer(),
             Control::Save => return EditorOutcome::Save,

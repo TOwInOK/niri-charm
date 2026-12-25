@@ -81,7 +81,7 @@ fn set_up(config_text: &str) -> Fixture {
 
 fn open_ui(f: &mut Fixture) {
     f.niri_state()
-        .open_screenshot_ui(false, None, niri_ipc::ScreenshotTool::Select);
+        .open_screenshot_ui(false, true, None, niri_ipc::ScreenshotTool::Select);
     assert!(f.niri().screenshot_ui.is_open());
 }
 
@@ -949,11 +949,13 @@ fn screenshot_editor_scroll_uses_source_units_and_accumulates() {
 
     let mut f = set_up(&format!(
         r#"{CONFIG}
-        binds {{
-            TouchpadScrollDown {{ screenshot-context "+1"; }}
-            TouchpadScrollUp {{ screenshot-context "-1"; }}
-            TouchpadScrollRight {{ screenshot-context "+2"; }}
-            WheelScrollRight {{ screenshot-context "+1"; }}
+        screenshot {{
+            binds {{
+                TouchpadScrollDown {{ screenshot-context "+1"; }}
+                TouchpadScrollUp {{ screenshot-context "-1"; }}
+                TouchpadScrollRight {{ screenshot-context "+2"; }}
+                WheelScrollRight {{ screenshot-context "+1"; }}
+            }}
         }}"#
     ));
     open_ui(&mut f);
@@ -1693,7 +1695,9 @@ fn screenshot_editor_closed_command_preserves_overview_touch_grab() {
 
     let mut f = set_up(CONFIG);
     let touch = f.niri().seat.add_touch();
-    f.niri_state().do_action(Action::ToggleOverview, false);
+    let now = smithay::backend::input::InputTime::now();
+    f.niri_state()
+        .do_action(Action::ToggleOverview, false, now);
     f.niri_state().refresh_and_flush_clients();
     f.niri_state()
         .process_input_event::<TestInputBackend>(InputEvent::TouchDown {
@@ -1704,11 +1708,13 @@ fn screenshot_editor_closed_command_preserves_overview_touch_grab() {
         });
     assert!(touch.is_grabbed());
     assert!(!f.niri().screenshot_ui.is_open());
-    f.niri_state().do_action(Action::ScreenshotUndo, false);
+    f.niri_state()
+        .do_action(Action::ScreenshotUndo, false, now);
     assert!(touch.is_grabbed());
 
     // Ordinary actions still end the grab before changing compositor state.
-    f.niri_state().do_action(Action::ToggleOverview, false);
+    f.niri_state()
+        .do_action(Action::ToggleOverview, false, now);
     assert!(!touch.is_grabbed());
 }
 
@@ -1755,11 +1761,13 @@ fn screenshot_editor_duplicate_palette_colors_remain_keyboard_accessible() {
 
     let mut f = set_up(&format!(
         r##"{CONFIG}
-        screenshot {{ brush {{ color "#ff0000"; palette "#ff0000" "#ff0000" "#0080ff"; }}; }}
-        binds {{
-            Tab {{ screenshot-focus-next; }}
-            BackSpace {{ screenshot-focus-previous; }}
-            Return {{ screenshot-confirm; }}
+        screenshot {{
+            brush {{ color "#ff0000"; palette "#ff0000" "#ff0000" "#0080ff"; }}
+            binds {{
+                Tab {{ screenshot-focus-next; }}
+                BackSpace {{ screenshot-focus-previous; }}
+                Return {{ screenshot-confirm; }}
+            }}
         }}"##
     ));
     open_ui(&mut f);
@@ -1804,4 +1812,34 @@ fn screenshot_editor_duplicate_palette_colors_remain_keyboard_accessible() {
     assert_eq!(focus(&mut f), Some(Control::Color(1)));
     key(&mut f, 22);
     assert_eq!(focus(&mut f), Some(Control::Color(0)));
+}
+
+#[test]
+fn move_hold_ignores_unrelated_space_and_clears_on_cancel_holds() {
+    let mut f = set_up(CONFIG);
+    let output = f.niri_output(1);
+    open_ui(&mut f);
+
+    let hold_key = niri_config::Key {
+        trigger: niri_config::Trigger::Keysym(smithay::input::keyboard::Keysym::Alt_L),
+        modifiers: niri_config::Modifiers::ALT,
+    };
+    let ui = &mut f.niri().screenshot_ui;
+    ui.begin_move_hold(hold_key);
+    assert!(with_editor(&mut f, |e| e.space_down));
+
+    // Releasing bare physical Space must not cancel another bind's move hold.
+    f.niri().screenshot_ui.set_physical_space_down(false);
+    assert!(with_editor(&mut f, |e| e.space_down));
+
+    // Selection drag suppresses bare Space binds.
+    let ui = &mut f.niri().screenshot_ui;
+    assert!(!ui.suppresses_space_bind());
+    assert!(ui.pointer_down(output, (100, 100).into(), None, false));
+    assert!(ui.suppresses_space_bind());
+
+    // Lost-release cleanup clears hold_key and space_down together.
+    f.niri_state()
+        .cancel_holds_and_release_inputs(smithay::backend::input::InputTime::now());
+    assert!(!with_editor(&mut f, |e| e.space_down));
 }

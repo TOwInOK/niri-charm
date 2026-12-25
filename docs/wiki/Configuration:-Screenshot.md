@@ -598,24 +598,29 @@ The configuration section is `axes`, not `axis`. It configures appearance and th
 
 Before drawing, the intersection follows the pointer. Pressing the mouse anchors it; the initial movement chooses a horizontal or vertical ray. Returning to the intersection enters a small switching zone, preventing accidental tails on the opposite ray. Only drawing coordinates are constrained; the system pointer remains a free crosshair.
 
-`screenshot-toggle-axes` toggles the mode; `screenshot-set-axes true` enables it explicitly. The local `screenshot-toggle-axes hold=true` bind enables it while its physical key is held. Releasing hold restores the toggle state. During a drag, releasing and pressing hold again reanchors at the current drawn point without jumping or completing the edit. At screen edges, it uses the visible, clipped point rather than an off-screen projection. For Rectangle, the first corner stays fixed: set the width, release/repress hold, then set the height. Only releasing the mouse completes the figure.
+`screenshot-toggle-axes` toggles the mode; `screenshot-set-axes true` enables it explicitly. Paired `press { screenshot-axes-hold; } release { screenshot-axes-hold-release; }` binds in `screenshot { binds { ... } }` enable it while the trigger is held. Releasing restores the toggle state. During a drag, releasing and pressing hold again reanchors at the current drawn point without jumping or completing the edit. At screen edges, it uses the visible, clipped point rather than an off-screen projection. For Rectangle, the first corner stays fixed: set the width, release/repress hold, then set the height. Only releasing the mouse completes the figure.
 
-Hold also supports a mouse or stylus button. It ends only when that same physical control is released; releasing another button does not disable it. With multiple hold controls, the mode remains enabled until all are released. Bare modifier triggers such as `Shift_L` are supported for this action without changing ordinary key-binding matching.
+Hold also supports a mouse or stylus button via upstream `press` / `release` tracking. With multiple hold controls, the mode remains enabled until all are released. Bare modifier triggers such as `Shift_L` are supported directly.
 
-Lost releases are handled conservatively: removing a device (including a virtual pointer), switching VT, suspending, or losing nested-window focus clears temporary axes holds, while preserving the explicit toggle state.
+Lost releases are handled conservatively: removing a device (including a virtual pointer), switching VT, suspending, pausing the session, or losing nested-window focus clears temporary axes holds while preserving the explicit toggle state.
 
-`hold` defaults to `false`. It is a local bind property, not an IPC argument: IPC `screenshot-toggle-axes` always toggles. Hold requires a physical release event, so wheel and touchpad scroll triggers are rejected. Held actions do not repeat even when the bind enables repeat.
+Hold actions are rejected on wheel/touchpad scroll triggers and in `release {}` sections, and default to `repeat=false` (explicit `repeat=true` is rejected).
 
 ```kdl
-binds {
-    A { screenshot-tool "arrow"; }
-    D { screenshot-tool "rectangle"; }
-    X repeat=false { screenshot-toggle-axes; }
-    Shift_L repeat=false { screenshot-toggle-axes hold=true; }
-    Minus { screenshot-context "-1"; }
-    Equal { screenshot-context "+1"; }
-    WheelScrollUp { screenshot-context "+1"; }
-    WheelScrollDown { screenshot-context "-1"; }
+screenshot {
+    binds {
+        A { screenshot-tool "arrow"; }
+        D { screenshot-tool "rectangle"; }
+        X repeat=false { screenshot-toggle-axes; }
+        Shift_L {
+            press { screenshot-axes-hold; }
+            release { screenshot-axes-hold-release; }
+        }
+        Minus { screenshot-context "-1"; }
+        Equal { screenshot-context "+1"; }
+        WheelScrollUp { screenshot-context "+1"; }
+        WheelScrollDown { screenshot-context "-1"; }
+    }
 }
 ```
 
@@ -701,7 +706,7 @@ screenshot {
 
 ### Opening, bindings and export
 
-The initial tool belongs to the opening action, not the appearance block. Bindings, file paths, formats and export quality are also configured **outside** `screenshot {}`:
+The initial tool belongs to the opening action, not the appearance block. Editor-local bindings live in `screenshot { binds { ... } }`, while file paths, formats and opening actions stay outside it:
 
 ```kdl
 screenshot-path "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.{ext}"
@@ -710,8 +715,13 @@ screenshot-format "png"
 binds {
     Print { screenshot show-pointer=false; }
     Mod+Print { screenshot tool="draw"; }
-    Ctrl+Alt+W { confirm-screenshot format="webp" quality=85; }
-    Ctrl+Alt+A { confirm-screenshot format="avif" quality=90; }
+}
+
+screenshot {
+    binds {
+        Ctrl+Alt+W { confirm-screenshot format="webp" quality=85; }
+        Ctrl+Alt+A { confirm-screenshot format="avif" quality=90; }
+    }
 }
 ```
 

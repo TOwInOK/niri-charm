@@ -36,7 +36,10 @@ def on_page_markdown(
     )
 
 def _badge_for_version(preposition: str, version: str):
-    if version in ("next release", "fork"):
+    if version == "next release":
+        # we might fail to make real links to release notes on other cases too, but for now this is the one i've found
+        return f"<span class=\"badge-next-release\">{preposition}: {version}</span>"
+    elif version == "fork":
         # Availability markers do not name tagged releases.
         return f"<span class=\"badge\">{preposition}: {version}</span>"
     else:

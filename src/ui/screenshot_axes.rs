@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use smithay::input::keyboard::Keycode;
+use niri_config::Key;
 use smithay::utils::{Physical, Point, Rectangle, Size};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -13,7 +13,7 @@ pub enum HoldButton {
 #[derive(Default)]
 pub struct Axes {
     toggled: bool,
-    held_keys: HashSet<Keycode>,
+    held_keys: HashSet<Key>,
     held_buttons: HashSet<HoldButton>,
     projection: Option<Projection>,
 }
@@ -52,13 +52,13 @@ impl Axes {
         self.reanchor(raw);
     }
 
-    pub fn begin_hold(&mut self, key: Keycode, raw: Option<Point<i32, Physical>>) {
+    pub fn begin_hold(&mut self, key: Key, raw: Option<Point<i32, Physical>>) {
         if self.held_keys.insert(key) {
             self.reanchor(raw);
         }
     }
 
-    pub fn end_hold(&mut self, key: Keycode, raw: Option<Point<i32, Physical>>) {
+    pub fn end_hold(&mut self, key: Key, raw: Option<Point<i32, Physical>>) {
         if self.held_keys.remove(&key) {
             self.reanchor(raw);
         }
@@ -237,12 +237,23 @@ mod tests {
 
     #[test]
     fn hold_release_restores_toggle_and_multiple_keys() {
+        use niri_config::{Modifiers, Trigger};
+        use smithay::input::keyboard::Keysym;
+
+        let key_a = Key {
+            trigger: Trigger::Keysym(Keysym::Shift_L),
+            modifiers: Modifiers::empty(),
+        };
+        let key_b = Key {
+            trigger: Trigger::Keysym(Keysym::Shift_R),
+            modifiers: Modifiers::empty(),
+        };
         let mut axes = Axes::default();
-        axes.begin_hold(10u32.into(), None);
-        axes.begin_hold(11u32.into(), None);
-        axes.end_hold(10u32.into(), None);
+        axes.begin_hold(key_a, None);
+        axes.begin_hold(key_b, None);
+        axes.end_hold(key_a, None);
         assert!(axes.enabled());
-        axes.end_hold(11u32.into(), None);
+        axes.end_hold(key_b, None);
         assert!(!axes.enabled());
         axes.set_enabled(true, None);
         axes.pointer_hold(HoldButton::Pointer(1), true, None);

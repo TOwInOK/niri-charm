@@ -11,6 +11,7 @@ mod floating;
 mod fullscreen;
 mod knit;
 mod layer_shell;
+mod pointer_warping;
 mod region;
 mod remove_output;
 mod screenshot_editor;

@@ -61,6 +61,12 @@ impl WlrLayerShellHandler for State {
             self.niri.mapped_layer_surfaces.remove(&layer);
             Some(output)
         } else {
+            // This might be a previously-mapped layer that got destroyed after its output.
+            // The Output object and its layer map may still be alive for a bit, but inert.
+            self.niri
+                .mapped_layer_surfaces
+                .retain(|l, _| *l.layer_surface() != surface);
+
             None
         };
         if let Some(output) = output {
@@ -177,6 +183,15 @@ impl State {
                 // has focus, but Smithay's Layer doesn't implement Ord so this would be a
                 // little annoying.
                 self.niri.layer_shell_on_demand_focus = Some(layer.clone());
+            }
+
+            // If a mapped surface switches from on-demand to none, drop its focus immediately,
+            // because otherwise when a surface switches back and forth in a single event loop
+            // cycle, the focus will never get dropped.
+            let none = layer.cached_state().keyboard_interactivity
+                == wlr_layer::KeyboardInteractivity::None;
+            if none && self.niri.layer_shell_on_demand_focus.as_ref() == Some(layer) {
+                self.niri.layer_shell_on_demand_focus = None;
             }
         } else {
             // The surface is unmapped.

@@ -221,7 +221,7 @@ pub struct LockedAnchor {
 
 /// A viewport restore driven by an [`Animation`] over progress `0 → 1`.
 ///
-/// Used to return from a `zoom hold=true` override: unlike a command, which keeps
+/// Used to return from a `zoom-hold` override: unlike a command, which keeps
 /// an action anchor in place, a restore moves the whole viewport back to a
 /// saved state. The level still animates in `log2` space between
 /// `from_level` and `to_level`, while the focal point interpolates linearly

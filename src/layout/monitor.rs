@@ -609,6 +609,21 @@ impl<W: LayoutElement> Monitor<W> {
         }
     }
 
+    /// Returns the index of an empty workspace at `idx` that a window can be put into.
+    ///
+    /// Adds a new workspace at `idx`, unless `idx` points at the top (with
+    /// `empty_workspace_above_first`) or the bottom empty workspace, which are reused instead.
+    pub fn add_or_reuse_empty_workspace_at(&mut self, idx: usize) -> usize {
+        if self.options.layout.empty_workspace_above_first && idx == 0 {
+            0
+        } else if self.workspaces.len() - 1 <= idx {
+            self.workspaces.len() - 1
+        } else {
+            self.add_workspace_at(idx);
+            idx
+        }
+    }
+
     pub fn add_workspace_top(&mut self) {
         self.add_workspace_at(0);
     }
@@ -751,7 +766,6 @@ impl<W: LayoutElement> Monitor<W> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn add_tile(
         &mut self,
         tile: Tile<W>,
@@ -963,26 +977,26 @@ impl<W: LayoutElement> Monitor<W> {
     }
 
     pub fn move_down_or_to_workspace_down(&mut self) {
-        if !self.active_workspace().move_down() {
+        if !self.active_workspace().move_down(true) {
             self.move_to_workspace_down(ActivateWindow::Smart);
         }
     }
 
     pub fn move_up_or_to_workspace_up(&mut self) {
-        if !self.active_workspace().move_up() {
+        if !self.active_workspace().move_up(true) {
             self.move_to_workspace_up(ActivateWindow::Smart);
         }
     }
 
     pub fn focus_window_or_workspace_down(&mut self) {
         if !self.active_workspace().focus_down() {
-            self.switch_workspace_down();
+            self.switch_workspace_down(true);
         }
     }
 
     pub fn focus_window_or_workspace_up(&mut self) {
         if !self.active_workspace().focus_up() {
-            self.switch_workspace_up();
+            self.switch_workspace_up(true);
         }
     }
 
@@ -1149,7 +1163,16 @@ impl<W: LayoutElement> Monitor<W> {
         column.set_anim_y_between_workspaces();
     }
 
-    pub fn switch_workspace_up(&mut self) {
+    /// Activates a workspace, skipping the workspace switch animation if `animate` is `false`.
+    fn activate_workspace_maybe_animated(&mut self, idx: usize, animate: bool) {
+        let config = (!animate).then(|| niri_config::Animation {
+            off: true,
+            ..self.options.animations.workspace_switch.0
+        });
+        self.activate_workspace_with_anim_config(idx, config);
+    }
+
+    pub fn switch_workspace_up(&mut self, animate: bool) {
         let new_idx = match &self.workspace_switch {
             // During a DnD scroll, select the prev apparent workspace.
             Some(WorkspaceSwitch::Gesture(gesture)) if gesture.dnd_last_event_time.is_some() => {
@@ -1160,10 +1183,10 @@ impl<W: LayoutElement> Monitor<W> {
             _ => self.active_workspace_idx.saturating_sub(1),
         };
 
-        self.activate_workspace(new_idx);
+        self.activate_workspace_maybe_animated(new_idx, animate);
     }
 
-    pub fn switch_workspace_down(&mut self) {
+    pub fn switch_workspace_down(&mut self, animate: bool) {
         let new_idx = match &self.workspace_switch {
             // During a DnD scroll, select the next apparent workspace.
             Some(WorkspaceSwitch::Gesture(gesture)) if gesture.dnd_last_event_time.is_some() => {
@@ -1174,7 +1197,7 @@ impl<W: LayoutElement> Monitor<W> {
             _ => min(self.active_workspace_idx + 1, self.workspaces.len() - 1),
         };
 
-        self.activate_workspace(new_idx);
+        self.activate_workspace_maybe_animated(new_idx, animate);
     }
 
     fn previous_workspace_idx(&self) -> Option<usize> {
@@ -1182,25 +1205,25 @@ impl<W: LayoutElement> Monitor<W> {
         self.idx_of_ws(id)
     }
 
-    pub fn switch_workspace(&mut self, idx: usize) {
-        self.activate_workspace(min(idx, self.workspaces.len() - 1));
+    pub fn switch_workspace(&mut self, idx: usize, animate: bool) {
+        self.activate_workspace_maybe_animated(min(idx, self.workspaces.len() - 1), animate);
     }
 
-    pub fn switch_workspace_auto_back_and_forth(&mut self, idx: usize) {
+    pub fn switch_workspace_auto_back_and_forth(&mut self, idx: usize, animate: bool) {
         let idx = min(idx, self.workspaces.len() - 1);
 
         if idx == self.active_workspace_idx {
             if let Some(prev_idx) = self.previous_workspace_idx() {
-                self.switch_workspace(prev_idx);
+                self.switch_workspace(prev_idx, animate);
             }
         } else {
-            self.switch_workspace(idx);
+            self.switch_workspace(idx, animate);
         }
     }
 
-    pub fn switch_workspace_previous(&mut self) {
+    pub fn switch_workspace_previous(&mut self, animate: bool) {
         if let Some(idx) = self.previous_workspace_idx() {
-            self.switch_workspace(idx);
+            self.switch_workspace(idx, animate);
         }
     }
 
@@ -1746,7 +1769,9 @@ impl<W: LayoutElement> Monitor<W> {
                 self.zoom.level() * base_from,
                 self.zoom.focal(),
                 self.workspace_switch.is_none()
-                    && self.workspaces[self.active_workspace_idx].render_above_top_layer(),
+                    && self.workspaces[self.active_workspace_idx]
+                        .fullscreen_window_above_top_layer()
+                        .is_some(),
             )
         }
     }
@@ -2000,10 +2025,10 @@ impl<W: LayoutElement> Monitor<W> {
         (InsertWorkspace::NewAt(last_idx + 1), dummy)
     }
 
-    pub fn render_above_top_layer(&self) -> bool {
+    pub fn fullscreen_window_above_top_layer(&self) -> Option<&W> {
         // Render above the top layer only if the view is stationary.
         if self.workspace_switch.is_some() {
-            return false;
+            return None;
         }
 
         // During a zoom→overview handoff the scene keeps the stacking order
@@ -2013,15 +2038,22 @@ impl<W: LayoutElement> Monitor<W> {
         // shrunken workspace no longer covers the panel, so the flip back is
         // invisible.
         if let Some(handoff) = &self.overview_handoff {
-            return handoff.above_top_layer;
+            if !handoff.above_top_layer {
+                return None;
+            }
+            return self.workspaces[self.active_workspace_idx].fullscreen_window_above_top_layer();
         }
 
         if self.overview_progress.is_some() {
-            return false;
+            return None;
         }
 
         let ws = &self.workspaces[self.active_workspace_idx];
-        ws.render_above_top_layer()
+        ws.fullscreen_window_above_top_layer()
+    }
+
+    pub fn render_above_top_layer(&self) -> bool {
+        self.fullscreen_window_above_top_layer().is_some()
     }
 
     pub fn render_insert_hint_between_workspaces<R: NiriRenderer>(
@@ -2559,7 +2591,7 @@ impl<W: LayoutElement> Monitor<W> {
     /// `snapshot` state: the level animates towards `snapshot.target_level`
     /// while the focal point interpolates towards `snapshot.focal`.
     ///
-    /// Used to end a `zoom hold=true` session. Uses the current `animations.zoom`
+    /// Used to end a `zoom-hold` session. Uses the current `animations.zoom`
     /// config; when it is `off` the snapshot is restored immediately.
     pub fn zoom_restore(&mut self, snapshot: ZoomSnapshot) {
         let clock = self.clock.clone();

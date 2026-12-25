@@ -15,7 +15,7 @@ framework, a universal theme engine or a second binding system.
 Agreed decisions:
 
 - The root block is named `screenshot`, not `screenshot-ui`.
-- All shortcuts belong in the existing root `binds` block, not inside `screenshot`.
+- Editor-local shortcuts belong in `screenshot { binds { ... } }`, mirroring `recent-windows { binds { ... } }`; global bindings stay in the root `binds` block.
 - There is no `editor` section: the initial tool and captured-pointer visibility are
   arguments of the opening `screenshot` action.
 - Brush, Arrow and Rectangle have independent colors, widths and palettes, without
@@ -49,10 +49,7 @@ Agreed decisions:
 - `screenshot.axes` settings: `color "#80c7ff"`, `opacity 0.4`, `width 1`,
   `dash-length 6`, `dash-gap 4`, `switch-threshold 8`. All dimensions are positive
   logical pixels. Guides and the brush outline belong only to Overlay UI, not export.
-- One axes command serves both modes: `screenshot-toggle-axes` toggles the state;
-  `screenshot-toggle-axes hold=true` temporarily enables it until the physical control
-  is released. `hold=false` is the default; IPC supports only toggle. The separate
-  `screenshot-axes-hold` command no longer exists.
+- Axes toggling and hold are separate bind actions: `screenshot-toggle-axes` toggles the persistent state; `press { screenshot-axes-hold; } release { screenshot-axes-hold-release; }` inside `screenshot { binds { ... } }` temporarily enables axes until released. IPC supports only toggle and `screenshot-set-axes`.
 - The block is named `axes`, not `axis`, and has no `enabled` setting. Each session
   starts with axes disabled.
 
@@ -225,82 +222,96 @@ binds {
     // Open: [select, draw, arrow, rectangle, blur], pointer [true, false].
     Alt+U { screenshot tool="select" show-pointer=false; }
     Alt+Shift+U { screenshot tool="draw" show-pointer=false; }
-
-    // The following actions apply only while the screenshot editor is open.
-    // Selecting the brush with a key does not open its palette.
-    V { screenshot-tool "select"; }
-    B { screenshot-tool "draw"; }
-    A { screenshot-tool "arrow"; }
-    D { screenshot-tool "rectangle"; }
-    X repeat=false { screenshot-toggle-axes; }
-    Shift_L repeat=false { screenshot-toggle-axes hold=true; }
-    MouseRight repeat=false { screenshot-toggle-axes hold=true; }
-    R { screenshot-tool "blur"; }
-    C { screenshot-toggle-palette; }
-
-    // Select a color by position; only works while the palette is open.
-    "1" { screenshot-palette-color 1; }
-    "2" { screenshot-palette-color 2; }
-    "3" { screenshot-palette-color 3; }
-    "4" { screenshot-palette-color 4; }
-    "5" { screenshot-palette-color 5; }
-    "6" { screenshot-palette-color 6; }
-    "7" { screenshot-palette-color 7; }
-
-    // Keyboard focus first, otherwise the pointer: a number is absolute,
-    // a signed string is an adjustment. Brush/Arrow/Rectangle width: 1–128;
-    // Blur level: 1–3. Select and other UI are no-ops without zoom;
-    // the canvas changes lens zoom. The selected tool does not change.
-    Minus { screenshot-context "-1"; }
-    Equal { screenshot-context "+1"; }
-
-    Ctrl+Z { screenshot-undo; }
-    Ctrl+Shift+Z { screenshot-redo; }
-    Ctrl+Y { screenshot-redo; }
-    P { screenshot-toggle-pointer; }
-
-    // Copy without a file / save and copy.
-    Ctrl+C { confirm-screenshot write-to-disk=false; }
-    Ctrl+S { confirm-screenshot write-to-disk=true; }
-    // One-shot format override: does not change the config or future exports.
-    Ctrl+Alt+P { confirm-screenshot format="png"; }
-    Ctrl+Alt+W { confirm-screenshot format="webp"; }
-    Ctrl+Alt+A { confirm-screenshot format="avif"; }
-    // Activate the focused button; without focus, save and copy.
-    Return { screenshot-confirm; }
-    // Close palette → cancel the current gesture → close editor.
-    Escape { screenshot-cancel; }
+    // Immediate cancel can also stay global or live in screenshot { binds { ... } }.
     Ctrl+Escape { cancel-screenshot; }
+}
 
-    // Selection position adjustments, in frozen-frame pixels.
-    Left { screenshot-move-selection x=-1 y=0; }
-    Right { screenshot-move-selection x=1 y=0; }
-    Up { screenshot-move-selection x=0 y=-1; }
-    Down { screenshot-move-selection x=0 y=1; }
-    // A larger step is specified directly in another binding.
-    Ctrl+Left { screenshot-move-selection x=-20 y=0; }
-    Ctrl+Right { screenshot-move-selection x=20 y=0; }
+screenshot {
+    binds {
+        // Editor-local bindings apply only while the screenshot editor is open.
+        // Selecting the brush with a key does not open its palette.
+        V { screenshot-tool "select"; }
+        B { screenshot-tool "draw"; }
+        A { screenshot-tool "arrow"; }
+        D { screenshot-tool "rectangle"; }
+        X repeat=false { screenshot-toggle-axes; }
+        Shift_L {
+            press { screenshot-axes-hold; }
+            release { screenshot-axes-hold-release; }
+        }
+        MouseRight {
+            press { screenshot-axes-hold; }
+            release { screenshot-axes-hold-release; }
+        }
+        R { screenshot-tool "blur"; }
+        C { screenshot-toggle-palette; }
 
-    // Size adjustments; the top-left corner stays in place.
-    Shift+Left { screenshot-resize-selection width=-1 height=0; }
-    Shift+Right { screenshot-resize-selection width=1 height=0; }
-    Shift+Up { screenshot-resize-selection width=0 height=-1; }
-    Shift+Down { screenshot-resize-selection width=0 height=1; }
+        // Select a color by position; only works while the palette is open.
+        "1" { screenshot-palette-color 1; }
+        "2" { screenshot-palette-color 2; }
+        "3" { screenshot-palette-color 3; }
+        "4" { screenshot-palette-color 4; }
+        "5" { screenshot-palette-color 5; }
+        "6" { screenshot-palette-color 6; }
+        "7" { screenshot-palette-color 7; }
 
-    // Hold while dragging the selection; Space does not save the screenshot.
-    Space repeat=false { screenshot-move-selection-hold; }
+        // Keyboard focus first, otherwise the pointer: a number is absolute,
+        // a signed string is an adjustment. Brush/Arrow/Rectangle width: 1–128;
+        // Blur level: 1–3. Select and other UI are no-ops without zoom;
+        // the canvas changes lens zoom. The selected tool does not change.
+        Minus { screenshot-context "-1"; }
+        Equal { screenshot-context "+1"; }
 
-    // Keyboard focus first; otherwise a tool button adjusts its parameter,
-    // and the canvas steps zoom through 1× → 2× → 4× → 8× → 16× → 32×.
-    // "+2"/"-2" skip a step; there is no separate scroll-step setting.
-    WheelScrollUp { screenshot-context "+1"; }
-    WheelScrollDown { screenshot-context "-1"; }
-    // Explicit zoom is independent of focus and hover.
-    Ctrl+WheelScrollUp { screenshot-magnifier-zoom "+1"; }
-    Ctrl+WheelScrollDown { screenshot-magnifier-zoom "-1"; }
+        Ctrl+Z { screenshot-undo; }
+        Ctrl+Shift+Z { screenshot-redo; }
+        Ctrl+Y { screenshot-redo; }
+        P { screenshot-toggle-pointer; }
 
-    Tab { screenshot-focus-next; }
-    Shift+Tab { screenshot-focus-previous; }
+        // Copy without a file / save and copy.
+        Ctrl+C { confirm-screenshot write-to-disk=false; }
+        Ctrl+S { confirm-screenshot write-to-disk=true; }
+        // One-shot format override: does not change the config or future exports.
+        Ctrl+Alt+P { confirm-screenshot format="png"; }
+        Ctrl+Alt+W { confirm-screenshot format="webp"; }
+        Ctrl+Alt+A { confirm-screenshot format="avif"; }
+        // Activate the focused button; without focus, save and copy.
+        Return { screenshot-confirm; }
+        // Close palette → cancel the current gesture → close editor.
+        Escape { screenshot-cancel; }
+
+        // Selection position adjustments, in frozen-frame pixels.
+        Left { screenshot-move-selection x=-1 y=0; }
+        Right { screenshot-move-selection x=1 y=0; }
+        Up { screenshot-move-selection x=0 y=-1; }
+        Down { screenshot-move-selection x=0 y=1; }
+        // A larger step is specified directly in another binding.
+        Ctrl+Left { screenshot-move-selection x=-20 y=0; }
+        Ctrl+Right { screenshot-move-selection x=20 y=0; }
+
+        // Size adjustments; the top-left corner stays in place.
+        Shift+Left { screenshot-resize-selection width=-1 height=0; }
+        Shift+Right { screenshot-resize-selection width=1 height=0; }
+        Shift+Up { screenshot-resize-selection width=0 height=-1; }
+        Shift+Down { screenshot-resize-selection width=0 height=1; }
+
+        // Hold while dragging the selection; Space does not save the screenshot.
+        Space {
+            press { screenshot-move-selection-hold; }
+            release { screenshot-move-selection-hold-release; }
+        }
+
+        // Keyboard focus first; otherwise a tool button adjusts its parameter,
+        // and the canvas steps zoom through 1× → 2× → 4× → 8× → 16× → 32×.
+        // "+2"/"-2" skip a step; there is no separate scroll-step setting.
+        WheelScrollUp { screenshot-context "+1"; }
+        WheelScrollDown { screenshot-context "-1"; }
+        // Explicit zoom is independent of focus and hover.
+        Ctrl+WheelScrollUp { screenshot-magnifier-zoom "+1"; }
+        Ctrl+WheelScrollDown { screenshot-magnifier-zoom "-1"; }
+
+        Tab { screenshot-focus-next; }
+        Shift+Tab { screenshot-focus-previous; }
+    }
 }
 ```
 
@@ -354,11 +365,7 @@ binds {
 13. Confirm/export during an unfinished gesture does not save a partial edit. Cancel
     first closes the palette, then cancels the gesture and restores the crop, then
     closes the UI. Undo during a stroke cancels that stroke, not the previous edit.
-14. `screenshot-toggle-axes hold=true` tracks the hold owner: a key, mouse button or
-    stylus button. An unrelated release does not end the hold; with multiple owners,
-    axes stay enabled until the last release. Hold does not repeat even with
-    `repeat=true`. Wheel/touchpad scroll triggers have no release and are rejected.
-    Without `hold`, or with `hold=false`, the command toggles the persistent state.
+14. `press { screenshot-axes-hold; } release { screenshot-axes-hold-release; }` tracks the hold owner by `niri_config::Key`. An unrelated release does not end the hold; with multiple owners, axes stay enabled until the last release. Hold actions default to `repeat=false` and reject explicit `repeat=true`, scroll triggers, and use inside `release {}`. `screenshot-toggle-axes` toggles the persistent state.
 
 ## Editor IPC contract
 
@@ -382,7 +389,7 @@ CLI/KDL; JSON retains the existing PascalCase variants and snake_case fields.
 | `screenshot-arrow-color "#00ff00"` / `screenshot-rectangle-color "#0080ff"` | Set the specified tool's own opaque color. |
 | `screenshot-context "-1"` / `screenshot-context 8` | Keyboard focus first, then the pointer. Draw/Arrow/Rectangle adjust their own width (1–128), Blur its strength (1–3), without selecting the tool. Select and other UI are no-ops without zoom. With no focus the canvas changes lens zoom; without focus or a pointer it is a no-op. A number sets an absolute value from 1–128; a signed string adjusts. The result clamps to the target range; zoom rounds down to a power of two within `max-zoom`. Pointer movement clears focus. |
 | `screenshot-toggle-axes` / `screenshot-set-axes true` | Shared axes mode. Does not complete a gesture; switching tools does not reset it. |
-| `screenshot-toggle-axes hold=true` (KDL only, not CLI/IPC) | Hold a key, mouse button or stylus button. Releasing the last owner restores toggle state; pressing again reanchors the current gesture. |
+| `screenshot-axes-hold` / `screenshot-axes-hold-release` (KDL `screenshot { binds { ... } }` only) | Hold a key, mouse button or stylus button via `press` / `release`. Releasing the last owner restores toggle state; pressing again reanchors the current gesture. |
 | `screenshot-undo` / `screenshot-redo` | Shared edit history; an empty stack is a no-op. Undo during a canvas gesture cancels only that gesture, not the previous edit. |
 | `screenshot-toggle-pointer` | Toggle the captured pointer in the image, not the editor's system pointer. |
 | `screenshot-set-pointer false` | Explicitly set the same state without toggling. |
@@ -397,9 +404,10 @@ CLI/KDL; JSON retains the existing PascalCase variants and snake_case fields.
 
 `screenshot-screen` and `screenshot-window` retain their existing arguments and
 semantics: they do not open the editor, export its Canvas or accept `tool`.
-`screenshot-move-selection-hold` and the `hold=true` property of
-`screenshot-toggle-axes` are **not exposed through IPC**: IPC has no paired physical
-release. Use increments for movement and toggle or `screenshot-set-axes` for axes.
+`screenshot-move-selection-hold`, `screenshot-move-selection-hold-release`,
+`screenshot-axes-hold`, and `screenshot-axes-hold-release` are **not exposed through
+IPC**: IPC has no paired physical release. Use increments for movement and toggle or
+`screenshot-set-axes` for axes.
 Magnifier visibility follows zoom and `show-from`, with no separate show/hide action.
 Appearance is configured in KDL; current blur strength changes via `screenshot-context`.
 
@@ -698,7 +706,7 @@ wire types in `niri-ipc`, and session state in `ScreenshotUi`/`Editor`.
   current shortcuts in tooltips, opacity and restoration after cancel.
 - Context: focus takes precedence over hover; an unselected tool adjusts its own
   parameter without being selected; UI blocks zoom; pointer movement restores pointer routing.
-- Axes: toggle and hold=true, restoring toggle after release, multiple owners,
+- Axes: toggle and `press`/`release` hold, restoring toggle after release, multiple owners,
   unrelated release, no repeat and reanchoring without completing the shape.
 - Export: PNG and clipboard match the canvas without UI, dimming or magnifier;
   rendering failure neither closes the editor nor silently exports the unedited frame.

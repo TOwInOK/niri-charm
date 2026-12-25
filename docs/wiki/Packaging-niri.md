@@ -15,16 +15,19 @@ The `niri-visual-tests` sub-crate/binary is development-only and should not be p
 The recommended way to package niri is so that it runs as a standalone desktop session.
 To do that, put files into the correct directories according to this table.
 
-| File                                       | Destination                      |
-| ------------------------------------------ | -------------------------------- |
-| `target/release/niri`                      | `/usr/bin/`                      |
-| `resources/niri-session`                   | `/usr/bin/`                      |
-| `resources/niri.desktop`                   | `/usr/share/wayland-sessions/`   |
-| `resources/niri-portals.conf`              | `/usr/share/xdg-desktop-portal/` |
-| `resources/niri.service` (systemd)         | `/usr/lib/systemd/user/`         |
-| `resources/niri-shutdown.target` (systemd) | `/usr/lib/systemd/user/`         |
-| `resources/dinit/niri` (dinit)             | `/usr/lib/dinit.d/user/`         |
-| `resources/dinit/niri.target` (dinit)      | `/usr/lib/dinit.d/user/`         |
+| File | Destination |
+| ---- | ----------- |
+| `target/release/niri` | `/usr/bin/` |
+| `resources/niri-session` | `/usr/bin/` |
+| `resources/niri.desktop` | `/usr/share/wayland-sessions/` |
+| `resources/niri-portals.conf` | `/usr/share/xdg-desktop-portal/` |
+| `resources/niri.service` (systemd) | `/usr/lib/systemd/user/` |
+| `resources/niri-shutdown.target` (systemd) | `/usr/lib/systemd/user/` |
+| `resources/dinit/niri` (dinit) | `/usr/lib/dinit.d/user/` |
+| `resources/dinit/niri.target` (dinit) | `/usr/lib/dinit.d/user/` |
+| `resources/rs.bxt.niri.desktop` | `/usr/share/applications/` |
+| `resources/niri.png` | `/usr/share/icons/hicolor/256x256/apps/` |
+| `resources/niri.svg` | `/usr/share/icons/hicolor/scalable/apps/` |
 
 Doing this will make niri appear in GDM and other display managers.
 
@@ -65,6 +68,7 @@ Set them as automatically-installed optional dependencies, if possible.
 - `xdg-desktop-portal-gtk`: configured as the fallback portal in `niri-portals.conf`.
   (This is in general the standard fallback portal that you want installed.)
 - `oo7-portal` or `gnome-keyring`: configured as the Secret portal provider in `niri-portals.conf`.
+- `gnome-control-center`: required for the global shortcuts portal to work.
 - Your distro's GPU driver package, such as `mesa-dri-drivers` and `mesa-libEGL`.
   Working hardware acceleration is required for running niri.
 - Some notification daemon like `mako`, generally required for apps to work correctly.

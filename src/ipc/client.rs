@@ -609,6 +609,9 @@ pub fn handle_msg(mut msg: Msg, json: bool, print_request: bool) -> anyhow::Resu
                     Event::CastStopped { stream_id } => {
                         println!("Cast stopped: stream id {stream_id}");
                     }
+                    Event::TouchpadToggled { on } => {
+                        println!("Touchpad enabled: {on}");
+                    }
                 }
             }
         }
@@ -886,6 +889,7 @@ fn print_cast(cast: &Cast) {
         CastKind::PipeWire => "PipeWire",
         CastKind::WlrScreencopy => "wlr-screencopy",
         CastKind::ExtImageCopyCapture => "ext-image-copy-capture",
+        CastKind::ExtImageCopyCaptureCursor => "ext-image-copy-capture (cursor)",
     };
     println!("  Kind: {kind}");
 

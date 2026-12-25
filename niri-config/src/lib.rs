@@ -256,14 +256,9 @@ where
                     // your own.
                     let mut config = config.borrow_mut();
                     let binds = &mut config.binds.0;
-                    // Only binds in the same category override one another.
-                    binds.retain(|bind| {
-                        !part.0.iter().any(|new| {
-                            new.key == bind.key
-                                && new.action.is_screenshot_editor_local()
-                                    == bind.action.is_screenshot_editor_local()
-                        })
-                    });
+                    // Remove existing binds matching any new bind.
+                    binds
+                        .retain(|bind| !part.0.iter().any(|new| new.key.conflicts_with(&bind.key)));
                     // Add all new binds.
                     binds.extend(part.0);
                 }
@@ -387,8 +382,12 @@ where
                     let decoded_path = knuffel::traits::DecodeScalar::decode(path_val, ctx)?;
 
                     // Expand ~ into the home dir
-                    let Some(path) = expand_home_path(decoded_path, node, ctx) else {
-                        continue;
+                    let path = match expand_home_path(decoded_path, node, ctx) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            ctx.emit_error(e);
+                            continue;
+                        }
                     };
 
                     let recursion = ctx.get::<Recursion>().unwrap().0 + 1;
@@ -662,7 +661,9 @@ impl ConfigPath {
 
 #[cfg(test)]
 mod tests {
+    use insta::assert_debug_snapshot;
     use pretty_assertions::assert_eq;
+    use smithay::input::keyboard::Keysym;
 
     use super::*;
 
@@ -683,6 +684,474 @@ mod tests {
         Config::parse_mem(text)
             .map_err(miette::Report::new)
             .unwrap()
+    }
+
+    #[test]
+    fn parse_release_binds_for_supported_triggers() {
+        // Keys and mouse buttons have release events, so release sections are supported.
+        do_parse(
+            r#"
+            binds {
+                Mod+MouseLeft {
+                    release { close-window; }
+                }
+                Mod+Q {
+                    press { close-window; }
+                    release { close-window; }
+                }
+            }
+            "#,
+        );
+    }
+
+    #[test]
+    fn parse_release_binds_for_unsupported_triggers() {
+        // Scroll ticks are dispatched as press events only, so scroll binds can't have a release
+        // action.
+        assert_parse_error(
+            r#"
+            binds {
+                Mod+WheelScrollDown {
+                    release { toggle-overview; }
+                }
+            }
+            "#,
+            "release sections are not supported for scroll binds",
+        );
+        assert_parse_error(
+            r#"
+            binds {
+                Mod+TouchpadScrollDown {
+                    release { toggle-overview; }
+                }
+            }
+            "#,
+            "release sections are not supported for scroll binds",
+        );
+    }
+
+    #[test]
+    fn parse_bind_repeat_on_release_only() {
+        // A release-only bind has no press action to repeat, so repeat=true is rejected.
+        assert_parse_error(
+            r#"
+            binds {
+                Mod+Q repeat=true {
+                    release { close-window; }
+                }
+            }
+            "#,
+            "release-only binds cannot repeat",
+        );
+
+        do_parse(
+            r#"
+            binds {
+                Mod+T repeat=true { spawn "alacritty"; }
+                Mod+Q repeat=true {
+                    press { close-window; }
+                    release { close-window; }
+                }
+                Mod+W {
+                    release { close-window; }
+                }
+                Mod+E repeat=false {
+                    release { close-window; }
+                }
+            }
+            "#,
+        );
+    }
+
+    #[test]
+    fn parse_bind_pass_through() {
+        let config = do_parse(
+            r#"
+            binds {
+                Mod+A pass-through=true { close-window; }
+                Mod+B pass-through=false { close-window; }
+                Mod+C { close-window; } // Should be off by default
+            }
+            "#,
+        );
+
+        assert_eq!(config.binds.0[0].pass_through, Some(true));
+        assert_eq!(config.binds.0[1].pass_through, Some(false));
+        assert_eq!(config.binds.0[2].pass_through, None);
+    }
+
+    #[test]
+    fn parse_bind_pass_through_on_pointer_binds() {
+        assert_parse_error(
+            r#"
+            binds {
+                Mod+MouseLeft pass-through=true { close-window; }
+            }
+            "#,
+            "pass-through is only supported for keyboard binds",
+        );
+    }
+
+    /// Asserts that parsing fails with a diagnostic containing `message`.
+    #[track_caller]
+    fn assert_parse_error(text: &str, message: &str) {
+        let err = match Config::parse_mem(text) {
+            Ok(_) => panic!("expected a parse error for:\n{text}"),
+            Err(err) => err,
+        };
+
+        // knuffel keeps the individual diagnostics in a private field, so check the Debug
+        // representation, which includes their messages.
+        let err = format!("{err:?}");
+        assert!(
+            err.contains(message),
+            "expected {message:?} in parse error:\n{err}"
+        );
+    }
+
+    #[test]
+    fn parse_bind_section_errors() {
+        // A direct action node and a `press` section both specify the press action, so mixing them
+        // is reported as mixing the two syntaxes rather than as a duplicate `press` section.
+        assert_parse_error(
+            r#"
+            binds {
+                Mod+Q {
+                    close-window;
+                    press { center-column; }
+                }
+            }
+            "#,
+            "cannot mix direct actions with press/release sections",
+        );
+
+        // A second direct action is a duplicate action, not a mix of the two syntaxes.
+        assert_parse_error(
+            r#"
+            binds {
+                Mod+Q {
+                    close-window;
+                    center-column;
+                }
+            }
+            "#,
+            "only one action is allowed per keybind",
+        );
+
+        // A direct action following a `press` section is mixing the two syntaxes.
+        assert_parse_error(
+            r#"
+            binds {
+                Mod+Q {
+                    press { close-window; }
+                    center-column;
+                }
+            }
+            "#,
+            "cannot mix direct actions with press/release sections",
+        );
+
+        // Two `press` sections are still duplicates.
+        assert_parse_error(
+            r#"
+            binds {
+                Mod+Q {
+                    press { close-window; }
+                    press { center-column; }
+                }
+            }
+            "#,
+            "duplicate `press` section",
+        );
+
+        assert_parse_error(
+            r#"
+            binds {
+                Mod+Q {
+                    center-column;
+                    release { close-window; }
+                }
+            }
+            "#,
+            "cannot mix direct actions with press/release sections",
+        );
+
+        assert_parse_error(
+            r#"
+            binds {
+                Mod+Q {
+                    release { close-window; }
+                    center-column;
+                }
+            }
+            "#,
+            "cannot mix direct actions with press/release sections",
+        );
+    }
+
+    #[test]
+    fn parse_bind_bound_action() {
+        let config = do_parse(
+            r#"
+            binds {
+                Mod+A { close-window; }
+                Mod+B {
+                    press { close-window; }
+                }
+                Mod+C {
+                    release { toggle-overview; }
+                }
+                Mod+D {
+                    press { close-window; }
+                    release { toggle-overview; }
+                }
+            }
+            "#,
+        );
+
+        let action = |index: usize| &config.binds.0[index].action;
+
+        // A direct action and a press section both bind only the press phase.
+        assert!(matches!(action(0), BoundAction::Press(Action::CloseWindow)));
+        assert!(matches!(action(1), BoundAction::Press(Action::CloseWindow)));
+
+        // A release section binds only the release phase.
+        assert!(matches!(
+            action(2),
+            BoundAction::Release(Action::ToggleOverview)
+        ));
+
+        // Both sections bind both phases.
+        assert!(matches!(
+            action(3),
+            BoundAction::Both {
+                press: Action::CloseWindow,
+                release: Action::ToggleOverview,
+            }
+        ));
+    }
+
+    #[test]
+    fn parse_bare_modifier_keys() {
+        let config = do_parse(
+            r#"
+            binds {
+                Mod {
+                    release { toggle-overview; }
+                }
+                Ctrl {
+                    release { close-window; }
+                }
+                Shift {
+                    release { close-window; }
+                }
+                Alt {
+                    release { close-window; }
+                }
+                Super {
+                    release { close-window; }
+                }
+                Mod5 {
+                    release { close-window; }
+                }
+                Mod3 {
+                    release { close-window; }
+                }
+
+                Ctrl+Alt_L {
+                    release { close-window; }
+                }
+            }
+            "#,
+        );
+
+        let triggers = config
+            .binds
+            .0
+            .iter()
+            .map(|bind| bind.key.trigger)
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            triggers,
+            vec![
+                Trigger::CompositorMod,
+                Trigger::Modifier(ModKey::Ctrl),
+                Trigger::Modifier(ModKey::Shift),
+                Trigger::Modifier(ModKey::Alt),
+                Trigger::Modifier(ModKey::Super),
+                Trigger::Modifier(ModKey::IsoLevel3Shift),
+                Trigger::Modifier(ModKey::IsoLevel5Shift),
+                Trigger::Keysym(Keysym::Alt_L),
+            ]
+        );
+
+        // Ctrl+Alt_L has modifiers of Ctrl (manually specified) and Alt (implied by the keysym).
+        assert_eq!(
+            config.binds.0[7].key.modifiers,
+            Modifiers::CTRL | Modifiers::ALT
+        );
+    }
+
+    #[test]
+    fn parse_bind_conflicting_modifier_keys() {
+        // A modifier key can be spelled as the modifier itself (`Alt`) or as its keysym (`Alt_L`),
+        // and a modifier key is triggered by either of its keysyms, so one of these two binds
+        // would always shadow the other.
+        assert_parse_error(
+            r#"
+            binds {
+                Alt {
+                    release { toggle-overview; }
+                }
+                Alt_L {
+                    release { close-window; }
+                }
+            }
+            "#,
+            "conflicting keybind later defined here",
+        );
+        assert_parse_error(
+            r#"
+            recent-windows {
+                binds {
+                    Alt+Control_L { next-window; }
+                    Alt+Ctrl { next-window; }
+                }
+            }
+            "#,
+            "conflicting keybind later defined here",
+        );
+
+        // The left and right keysyms are different keys, so those can be bound separately.
+        do_parse(
+            r#"
+            binds {
+                Alt_L {
+                    release { close-window; }
+                }
+                Alt_R {
+                    release { center-column; }
+                }
+            }
+            "#,
+        );
+
+        // A modifier keysym on its own is an ordinary modifier-only bind.
+        let config = do_parse(
+            r#"
+            binds {
+                Alt_L {
+                    release { close-window; }
+                }
+            }
+            "#,
+        );
+        assert!(config.binds.0[0].key.trigger.is_modifier());
+    }
+
+    #[test]
+    fn parse_recent_windows_bind_modifier() {
+        // Modifier-only binds are allowed.
+        do_parse(
+            r#"
+            recent-windows {
+                binds {
+                    Ctrl+Alt_L { next-window; }
+                    Ctrl+Shift { next-window; }
+                }
+            }
+            "#,
+        );
+
+        // Binds must have an extra modifier.
+        assert_parse_error(
+            r#"
+            recent-windows {
+                binds {
+                    Alt_L { next-window; }
+                }
+            }
+            "#,
+            "keybind must have a modifier key",
+        );
+        assert_parse_error(
+            r#"
+            recent-windows {
+                binds {
+                    Alt+Alt_L { next-window; }
+                }
+            }
+            "#,
+            "keybind must have a modifier key",
+        );
+
+        // A trigger with no modifier at all is rejected.
+        assert_parse_error(
+            r#"
+            recent-windows {
+                binds {
+                    Tab { next-window; }
+                }
+            }
+            "#,
+            "keybind must have a modifier key",
+        );
+
+        // Only keyboard keys are supported here for now.
+        assert_parse_error(
+            r#"
+            recent-windows {
+                binds {
+                    Alt+MouseLeft { next-window; }
+                }
+            }
+            "#,
+            "key must be a keyboard key",
+        );
+    }
+
+    #[test]
+    fn parse_bind_redundant_modifiers_are_the_same_bind() {
+        // Redundant modifiers are normalized, so these should error as duplicates.
+        assert_parse_error(
+            r#"
+            binds {
+                Alt_L { close-window; }
+                Alt+Alt_L { center-column; }
+            }
+            "#,
+            "duplicate keybind later defined here",
+        );
+        assert_parse_error(
+            r#"
+            binds {
+                Alt { close-window; }
+                Alt+Alt { center-column; }
+            }
+            "#,
+            "duplicate keybind later defined here",
+        );
+        assert_parse_error(
+            r#"
+            binds {
+                Mod { close-window; }
+                Mod+Mod { center-column; }
+            }
+            "#,
+            "duplicate keybind later defined here",
+        );
+        assert_parse_error(
+            r#"
+            recent-windows {
+                binds {
+                    Alt+Control_L { next-window; }
+                    Alt+Ctrl+Control_L { next-window; }
+                }
+            }
+            "#,
+            "duplicate keybind later defined here",
+        );
     }
 
     #[test]
@@ -711,7 +1180,7 @@ mod tests {
 
     #[test]
     fn parse() {
-        do_parse(
+        let parsed = do_parse(
             r##"
             input {
                 keyboard {
@@ -947,6 +1416,7 @@ mod tests {
                 default-column-display "tabbed"
                 default-floating-position x=100 y=-200 relative-to="bottom-left"
                 on-xdg-activate "ignore"
+                variable-refresh-rate "fullscreen-only"
 
                 focus-ring {
                     off
@@ -982,10 +1452,16 @@ mod tests {
                 Mod+Ctrl+Alt+P { move-column-to-monitor "DP-1"; }
                 Mod+Comma { consume-window-into-column; }
                 Mod+1 { focus-workspace 1; }
-                Mod+Shift+1 { focus-workspace "workspace-1"; }
+                Mod+Shift+1 { focus-workspace "workspace-1" skip-animation=true; }
                 Mod+Shift+E allow-inhibiting=false { quit skip-confirmation=true; }
                 Mod+WheelScrollDown cooldown-ms=150 { focus-workspace-down; }
                 Super+Alt+S allow-when-locked=true { spawn-sh "pkill orca || exec orca"; }
+                Mod {
+                    release { toggle-overview; }
+                }
+                Shift+Mod {
+                    release { toggle-window-floating; }
+                }
             }
 
             switch-events {
@@ -1026,6 +1502,2008 @@ mod tests {
             }
             "##,
         );
+
+        assert_debug_snapshot!(parsed, @r#"
+        Config {
+            input: Input {
+                keyboard: Keyboard {
+                    xkb: Xkb {
+                        rules: "",
+                        model: "",
+                        layout: "us,ru",
+                        variant: "",
+                        options: Some(
+                            "grp:win_space_toggle",
+                        ),
+                        file: None,
+                    },
+                    repeat_delay: 600,
+                    repeat_rate: 25,
+                    track_layout: Window,
+                    numlock: false,
+                },
+                touchpad: Touchpad {
+                    off: false,
+                    tap: true,
+                    dwt: true,
+                    dwtp: true,
+                    drag: Some(
+                        true,
+                    ),
+                    drag_lock: false,
+                    natural_scroll: false,
+                    click_method: Some(
+                        Clickfinger,
+                    ),
+                    accel_speed: FloatOrInt(
+                        0.2,
+                    ),
+                    accel_profile: Some(
+                        Flat,
+                    ),
+                    scroll_method: Some(
+                        TwoFinger,
+                    ),
+                    scroll_button: Some(
+                        272,
+                    ),
+                    scroll_button_lock: true,
+                    tap_button_map: Some(
+                        LeftMiddleRight,
+                    ),
+                    left_handed: false,
+                    disabled_on_external_mouse: true,
+                    middle_emulation: false,
+                    scroll_factor: Some(
+                        ScrollFactor {
+                            base: Some(
+                                FloatOrInt(
+                                    0.9,
+                                ),
+                            ),
+                            horizontal: None,
+                            vertical: None,
+                        },
+                    ),
+                    pinch_sensitivity: Some(
+                        FloatOrInt(
+                            1.8,
+                        ),
+                    ),
+                },
+                mouse: Mouse {
+                    off: false,
+                    natural_scroll: true,
+                    accel_speed: FloatOrInt(
+                        0.4,
+                    ),
+                    accel_profile: Some(
+                        Flat,
+                    ),
+                    scroll_method: Some(
+                        NoScroll,
+                    ),
+                    scroll_button: Some(
+                        273,
+                    ),
+                    scroll_button_lock: false,
+                    left_handed: false,
+                    middle_emulation: true,
+                    scroll_factor: Some(
+                        ScrollFactor {
+                            base: Some(
+                                FloatOrInt(
+                                    0.2,
+                                ),
+                            ),
+                            horizontal: None,
+                            vertical: None,
+                        },
+                    ),
+                },
+                trackpoint: Trackpoint {
+                    off: true,
+                    natural_scroll: true,
+                    accel_speed: FloatOrInt(
+                        0.0,
+                    ),
+                    accel_profile: Some(
+                        Flat,
+                    ),
+                    scroll_method: Some(
+                        OnButtonDown,
+                    ),
+                    scroll_button: Some(
+                        274,
+                    ),
+                    scroll_button_lock: false,
+                    left_handed: false,
+                    middle_emulation: false,
+                },
+                trackball: Trackball {
+                    off: true,
+                    natural_scroll: true,
+                    accel_speed: FloatOrInt(
+                        0.0,
+                    ),
+                    accel_profile: Some(
+                        Flat,
+                    ),
+                    scroll_method: Some(
+                        Edge,
+                    ),
+                    scroll_button: Some(
+                        275,
+                    ),
+                    scroll_button_lock: true,
+                    left_handed: true,
+                    middle_emulation: true,
+                },
+                tablet: Tablet {
+                    off: false,
+                    calibration_matrix: Some(
+                        [
+                            1.0,
+                            2.0,
+                            3.0,
+                            4.0,
+                            5.0,
+                            6.0,
+                        ],
+                    ),
+                    map_to_output: Some(
+                        "eDP-1",
+                    ),
+                    map_to_focused_output: true,
+                    map_to_focused_window: true,
+                    left_handed: false,
+                },
+                touch: Touch {
+                    off: false,
+                    calibration_matrix: None,
+                    map_to_output: Some(
+                        "eDP-1",
+                    ),
+                },
+                disable_power_key_handling: true,
+                warp_mouse_to_focus: Some(
+                    WarpMouseToFocus {
+                        mode: None,
+                    },
+                ),
+                focus_follows_mouse: Some(
+                    FocusFollowsMouse {
+                        outputs_only: None,
+                        max_scroll_amount: None,
+                    },
+                ),
+                workspace_auto_back_and_forth: true,
+                mod_key: Some(
+                    IsoLevel3Shift,
+                ),
+                mod_key_nested: Some(
+                    Super,
+                ),
+            },
+            outputs: Outputs(
+                [
+                    Output {
+                        off: false,
+                        name: "eDP-1",
+                        scale: Some(
+                            FloatOrInt(
+                                2.0,
+                            ),
+                        ),
+                        transform: Flipped90,
+                        position: Some(
+                            Position {
+                                x: 10,
+                                y: 20,
+                            },
+                        ),
+                        max_bpc: Some(
+                            MaxBpc(
+                                _10,
+                            ),
+                        ),
+                        mode: Some(
+                            Mode {
+                                custom: false,
+                                mode: ConfiguredMode {
+                                    width: 1920,
+                                    height: 1080,
+                                    refresh: Some(
+                                        144.0,
+                                    ),
+                                },
+                            },
+                        ),
+                        modeline: None,
+                        variable_refresh_rate: Some(
+                            Vrr {
+                                on_demand: true,
+                            },
+                        ),
+                        drm_lease: false,
+                        focus_at_startup: true,
+                        background_color: Some(
+                            Color {
+                                r: 0.09803922,
+                                g: 0.09803922,
+                                b: 0.4,
+                                a: 1.0,
+                            },
+                        ),
+                        backdrop_color: None,
+                        hot_corners: Some(
+                            HotCorners {
+                                off: true,
+                                top_left: true,
+                                top_right: true,
+                                bottom_left: true,
+                                bottom_right: true,
+                            },
+                        ),
+                        layout: None,
+                    },
+                    Output {
+                        off: false,
+                        name: "eDP-2",
+                        scale: None,
+                        transform: Normal,
+                        position: None,
+                        max_bpc: None,
+                        mode: Some(
+                            Mode {
+                                custom: true,
+                                mode: ConfiguredMode {
+                                    width: 1920,
+                                    height: 1080,
+                                    refresh: Some(
+                                        144.0,
+                                    ),
+                                },
+                            },
+                        ),
+                        modeline: None,
+                        variable_refresh_rate: None,
+                        drm_lease: false,
+                        focus_at_startup: false,
+                        background_color: None,
+                        backdrop_color: None,
+                        hot_corners: None,
+                        layout: None,
+                    },
+                    Output {
+                        off: false,
+                        name: "eDP-3",
+                        scale: None,
+                        transform: Normal,
+                        position: None,
+                        max_bpc: None,
+                        mode: None,
+                        modeline: Some(
+                            Modeline {
+                                clock: 173.0,
+                                hdisplay: 1920,
+                                hsync_start: 2048,
+                                hsync_end: 2248,
+                                htotal: 2576,
+                                vdisplay: 1080,
+                                vsync_start: 1083,
+                                vsync_end: 1088,
+                                vtotal: 1120,
+                                hsync_polarity: NHSync,
+                                vsync_polarity: PVSync,
+                            },
+                        ),
+                        variable_refresh_rate: None,
+                        drm_lease: false,
+                        focus_at_startup: false,
+                        background_color: None,
+                        backdrop_color: None,
+                        hot_corners: None,
+                        layout: None,
+                    },
+                ],
+            ),
+            spawn_at_startup: [
+                SpawnAtStartup {
+                    command: [
+                        "alacritty",
+                        "-e",
+                        "fish",
+                    ],
+                },
+            ],
+            spawn_sh_at_startup: [
+                SpawnShAtStartup {
+                    command: "qs -c ~/source/qs/MyAwesomeShell",
+                },
+            ],
+            layout: Layout {
+                focus_ring: FocusRing {
+                    off: false,
+                    width: 5.0,
+                    active_color: Color {
+                        r: 0.0,
+                        g: 0.39215687,
+                        b: 0.78431374,
+                        a: 1.0,
+                    },
+                    inactive_color: Color {
+                        r: 1.0,
+                        g: 0.78431374,
+                        b: 0.39215687,
+                        a: 0.0,
+                    },
+                    urgent_color: Color {
+                        r: 0.60784316,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 1.0,
+                    },
+                    active_gradient: Some(
+                        Gradient {
+                            from: Color {
+                                r: 0.039215688,
+                                g: 0.078431375,
+                                b: 0.11764706,
+                                a: 1.0,
+                            },
+                            to: Color {
+                                r: 0.0,
+                                g: 0.5019608,
+                                b: 1.0,
+                                a: 1.0,
+                            },
+                            angle: 180,
+                            relative_to: WorkspaceView,
+                            in_: GradientInterpolation {
+                                color_space: Srgb,
+                                hue_interpolation: Shorter,
+                            },
+                        },
+                    ),
+                    inactive_gradient: None,
+                    urgent_gradient: None,
+                },
+                border: Border {
+                    off: false,
+                    width: 3.0,
+                    active_color: Color {
+                        r: 1.0,
+                        g: 0.78431374,
+                        b: 0.49803922,
+                        a: 1.0,
+                    },
+                    inactive_color: Color {
+                        r: 1.0,
+                        g: 0.78431374,
+                        b: 0.39215687,
+                        a: 0.0,
+                    },
+                    urgent_color: Color {
+                        r: 0.60784316,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 1.0,
+                    },
+                    active_gradient: None,
+                    inactive_gradient: None,
+                    urgent_gradient: None,
+                    knit: KnitBorder {
+                        off: true,
+                        pattern: Stockinette,
+                        accent_color: Color {
+                            r: 0.9607843,
+                            g: 0.8862745,
+                            b: 0.72156864,
+                            a: 1.0,
+                        },
+                        stitch_size: 5.0,
+                        relief: 0.8,
+                        fuzz: 0.0,
+                    },
+                },
+                shadow: Shadow {
+                    on: false,
+                    offset: ShadowOffset {
+                        x: FloatOrInt(
+                            10.0,
+                        ),
+                        y: FloatOrInt(
+                            -20.0,
+                        ),
+                    },
+                    softness: 30.0,
+                    spread: 5.0,
+                    draw_behind_window: false,
+                    color: Color {
+                        r: 0.0,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 0.46666667,
+                    },
+                    inactive_color: None,
+                },
+                tab_indicator: TabIndicator {
+                    off: false,
+                    hide_when_single_tab: false,
+                    place_within_column: false,
+                    gap: 5.0,
+                    width: 10.0,
+                    length: TabIndicatorLength {
+                        total_proportion: Some(
+                            0.5,
+                        ),
+                    },
+                    position: Top,
+                    gaps_between_tabs: 0.0,
+                    corner_radius: 0.0,
+                    active_color: None,
+                    inactive_color: None,
+                    urgent_color: None,
+                    active_gradient: None,
+                    inactive_gradient: None,
+                    urgent_gradient: None,
+                },
+                insert_hint: InsertHint {
+                    off: false,
+                    color: Color {
+                        r: 1.0,
+                        g: 0.78431374,
+                        b: 0.49803922,
+                        a: 1.0,
+                    },
+                    gradient: Some(
+                        Gradient {
+                            from: Color {
+                                r: 0.039215688,
+                                g: 0.078431375,
+                                b: 0.11764706,
+                                a: 1.0,
+                            },
+                            to: Color {
+                                r: 0.0,
+                                g: 0.5019608,
+                                b: 1.0,
+                                a: 1.0,
+                            },
+                            angle: 180,
+                            relative_to: WorkspaceView,
+                            in_: GradientInterpolation {
+                                color_space: Srgb,
+                                hue_interpolation: Shorter,
+                            },
+                        },
+                    ),
+                },
+                preset_column_widths: [
+                    Proportion(
+                        0.25,
+                    ),
+                    Proportion(
+                        0.5,
+                    ),
+                    Fixed(
+                        960,
+                    ),
+                    Fixed(
+                        1280,
+                    ),
+                ],
+                default_column_width: Some(
+                    Proportion(
+                        0.25,
+                    ),
+                ),
+                preset_window_heights: [
+                    Proportion(
+                        0.25,
+                    ),
+                    Proportion(
+                        0.5,
+                    ),
+                    Fixed(
+                        960,
+                    ),
+                    Fixed(
+                        1280,
+                    ),
+                ],
+                center_focused_column: OnOverflow,
+                always_center_single_column: false,
+                empty_workspace_above_first: false,
+                default_column_display: Tabbed,
+                gaps: 8.0,
+                struts: Struts {
+                    left: FloatOrInt(
+                        1.0,
+                    ),
+                    right: FloatOrInt(
+                        2.0,
+                    ),
+                    top: FloatOrInt(
+                        3.0,
+                    ),
+                    bottom: FloatOrInt(
+                        0.0,
+                    ),
+                },
+                background_color: Color {
+                    r: 0.25,
+                    g: 0.25,
+                    b: 0.25,
+                    a: 1.0,
+                },
+                fullscreen_backdrop_color: Color {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 1.0,
+                },
+            },
+            prefer_no_csd: true,
+            cursor: Cursor {
+                xcursor_theme: "breeze_cursors",
+                xcursor_size: 16,
+                hide_when_typing: true,
+                hide_after_inactive_ms: Some(
+                    3000,
+                ),
+            },
+            screenshot_path: ScreenshotPath(
+                Some(
+                    "~/Screenshots/screenshot.png",
+                ),
+            ),
+            screenshot_format: Png,
+            clipboard: Clipboard {
+                disable_primary: true,
+            },
+            hotkey_overlay: HotkeyOverlay {
+                skip_at_startup: true,
+                hide_not_bound: false,
+            },
+            config_notification: ConfigNotification {
+                disable_failed: false,
+            },
+            animations: Animations {
+                off: false,
+                slowdown: 2.0,
+                workspace_switch: WorkspaceSwitchAnim(
+                    Animation {
+                        off: false,
+                        kind: Spring(
+                            SpringParams {
+                                damping_ratio: 1.0,
+                                stiffness: 1000,
+                                epsilon: 0.0001,
+                            },
+                        ),
+                    },
+                ),
+                window_open: WindowOpenAnim {
+                    anim: Animation {
+                        off: true,
+                        kind: Easing(
+                            EasingParams {
+                                duration_ms: 150,
+                                curve: EaseOutExpo,
+                            },
+                        ),
+                    },
+                    custom_shader: None,
+                },
+                window_close: WindowCloseAnim {
+                    anim: Animation {
+                        off: false,
+                        kind: Easing(
+                            EasingParams {
+                                duration_ms: 150,
+                                curve: CubicBezier(
+                                    0.05,
+                                    0.7,
+                                    0.1,
+                                    1.0,
+                                ),
+                            },
+                        ),
+                    },
+                    custom_shader: None,
+                },
+                horizontal_view_movement: HorizontalViewMovementAnim(
+                    Animation {
+                        off: false,
+                        kind: Easing(
+                            EasingParams {
+                                duration_ms: 100,
+                                curve: EaseOutExpo,
+                            },
+                        ),
+                    },
+                ),
+                window_movement: WindowMovementAnim(
+                    Animation {
+                        off: false,
+                        kind: Spring(
+                            SpringParams {
+                                damping_ratio: 1.0,
+                                stiffness: 800,
+                                epsilon: 0.0001,
+                            },
+                        ),
+                    },
+                ),
+                window_resize: WindowResizeAnim {
+                    anim: Animation {
+                        off: false,
+                        kind: Spring(
+                            SpringParams {
+                                damping_ratio: 1.0,
+                                stiffness: 800,
+                                epsilon: 0.0001,
+                            },
+                        ),
+                    },
+                    custom_shader: None,
+                },
+                config_notification_open_close: ConfigNotificationOpenCloseAnim(
+                    Animation {
+                        off: false,
+                        kind: Spring(
+                            SpringParams {
+                                damping_ratio: 0.6,
+                                stiffness: 1000,
+                                epsilon: 0.001,
+                            },
+                        ),
+                    },
+                ),
+                exit_confirmation_open_close: ExitConfirmationOpenCloseAnim(
+                    Animation {
+                        off: false,
+                        kind: Spring(
+                            SpringParams {
+                                damping_ratio: 0.6,
+                                stiffness: 500,
+                                epsilon: 0.01,
+                            },
+                        ),
+                    },
+                ),
+                screenshot_ui_open: ScreenshotUiOpenAnim(
+                    Animation {
+                        off: false,
+                        kind: Easing(
+                            EasingParams {
+                                duration_ms: 200,
+                                curve: EaseOutQuad,
+                            },
+                        ),
+                    },
+                ),
+                overview_open_close: OverviewOpenCloseAnim(
+                    Animation {
+                        off: false,
+                        kind: Spring(
+                            SpringParams {
+                                damping_ratio: 1.0,
+                                stiffness: 800,
+                                epsilon: 0.0001,
+                            },
+                        ),
+                    },
+                ),
+                recent_windows_close: RecentWindowsCloseAnim(
+                    Animation {
+                        off: true,
+                        kind: Spring(
+                            SpringParams {
+                                damping_ratio: 1.0,
+                                stiffness: 800,
+                                epsilon: 0.001,
+                            },
+                        ),
+                    },
+                ),
+                zoom: ZoomAnim(
+                    Animation {
+                        off: false,
+                        kind: Spring(
+                            SpringParams {
+                                damping_ratio: 1.0,
+                                stiffness: 800,
+                                epsilon: 0.0001,
+                            },
+                        ),
+                    },
+                ),
+            },
+            blur: Blur {
+                off: false,
+                passes: 3,
+                offset: 3.0,
+                noise: 0.02,
+                saturation: 1.5,
+            },
+            gestures: Gestures {
+                dnd_edge_view_scroll: DndEdgeViewScroll {
+                    trigger_width: 10.0,
+                    delay_ms: 100,
+                    max_speed: 50.0,
+                },
+                dnd_edge_workspace_switch: DndEdgeWorkspaceSwitch {
+                    trigger_height: 50.0,
+                    delay_ms: 100,
+                    max_speed: 1500.0,
+                },
+                hot_corners: HotCorners {
+                    off: false,
+                    top_left: false,
+                    top_right: false,
+                    bottom_left: false,
+                    bottom_right: false,
+                },
+            },
+            overview: Overview {
+                zoom: 0.5,
+                backdrop_color: Color {
+                    r: 0.15,
+                    g: 0.15,
+                    b: 0.15,
+                    a: 1.0,
+                },
+                workspace_shadow: WorkspaceShadow {
+                    off: false,
+                    offset: ShadowOffset {
+                        x: FloatOrInt(
+                            0.0,
+                        ),
+                        y: FloatOrInt(
+                            10.0,
+                        ),
+                    },
+                    softness: 40.0,
+                    spread: 10.0,
+                    color: Color {
+                        r: 0.0,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 0.3137255,
+                    },
+                },
+            },
+            zoom: Zoom {
+                max_zoom: 10.0,
+                increment_factor: 1.2,
+                deadzone_size: 0.5,
+                follow_min_speed: 80.0,
+                follow_max_speed: 1400.0,
+                pinch_fingers: None,
+                sampling: Linear,
+                debug: ZoomDebug {
+                    deadzone: false,
+                    focal_point: false,
+                },
+            },
+            screenshot: ScreenshotConfig {
+                toolbar: ScreenshotToolbar {
+                    position: Top,
+                    align: Center,
+                    margin: ScreenshotMargin {
+                        top: 8.0,
+                        right: 8.0,
+                        bottom: 8.0,
+                        left: 8.0,
+                    },
+                    button_size: 40.0,
+                    icon_size: 24.0,
+                    background_color: Color {
+                        r: 0.07058824,
+                        g: 0.07058824,
+                        b: 0.101960786,
+                        a: 1.0,
+                    },
+                    border_color: Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 0.16078432,
+                    },
+                    border_width: 1.0,
+                    accent_color: Color {
+                        r: 0.5019608,
+                        g: 0.78039217,
+                        b: 1.0,
+                        a: 1.0,
+                    },
+                    icon_color: Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 0.92156863,
+                    },
+                    disabled_icon_color: Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 0.3019608,
+                    },
+                    hover_color: Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 0.12156863,
+                    },
+                    pressed_color: Color {
+                        r: 0.0,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 0.34901962,
+                    },
+                    opacity: 1.0,
+                    drag_opacity: 0.5,
+                },
+                tooltips: ScreenshotTooltips {
+                    enabled: true,
+                    font: "Sans",
+                    font_size: 11.0,
+                },
+                selection: ScreenshotSelection {
+                    border_color: Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 1.0,
+                    },
+                    border_width: 2.0,
+                    dim_color: Color {
+                        r: 0.0,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 1.0,
+                    },
+                    dim_opacity: 0.5,
+                    remember_selection: true,
+                },
+                brush: ScreenshotBrush {
+                    width: 4,
+                    color: Color {
+                        r: 1.0,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 1.0,
+                    },
+                    palette: [
+                        Color {
+                            r: 1.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 1.0,
+                        },
+                        Color {
+                            r: 1.0,
+                            g: 0.5019608,
+                            b: 0.0,
+                            a: 1.0,
+                        },
+                        Color {
+                            r: 1.0,
+                            g: 0.8784314,
+                            b: 0.0,
+                            a: 1.0,
+                        },
+                        Color {
+                            r: 0.0,
+                            g: 0.7529412,
+                            b: 0.2509804,
+                            a: 1.0,
+                        },
+                        Color {
+                            r: 0.0,
+                            g: 0.5019608,
+                            b: 1.0,
+                            a: 1.0,
+                        },
+                        Color {
+                            r: 1.0,
+                            g: 1.0,
+                            b: 1.0,
+                            a: 1.0,
+                        },
+                        Color {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 1.0,
+                        },
+                    ],
+                    open_palette_on_click: true,
+                    close_palette_on_select: true,
+                },
+                arrow: ScreenshotBrush {
+                    width: 4,
+                    color: Color {
+                        r: 1.0,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 1.0,
+                    },
+                    palette: [
+                        Color {
+                            r: 1.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 1.0,
+                        },
+                        Color {
+                            r: 1.0,
+                            g: 0.5019608,
+                            b: 0.0,
+                            a: 1.0,
+                        },
+                        Color {
+                            r: 1.0,
+                            g: 0.8784314,
+                            b: 0.0,
+                            a: 1.0,
+                        },
+                        Color {
+                            r: 0.0,
+                            g: 0.7529412,
+                            b: 0.2509804,
+                            a: 1.0,
+                        },
+                        Color {
+                            r: 0.0,
+                            g: 0.5019608,
+                            b: 1.0,
+                            a: 1.0,
+                        },
+                        Color {
+                            r: 1.0,
+                            g: 1.0,
+                            b: 1.0,
+                            a: 1.0,
+                        },
+                        Color {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 1.0,
+                        },
+                    ],
+                    open_palette_on_click: true,
+                    close_palette_on_select: true,
+                },
+                rectangle: ScreenshotBrush {
+                    width: 4,
+                    color: Color {
+                        r: 1.0,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 1.0,
+                    },
+                    palette: [
+                        Color {
+                            r: 1.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 1.0,
+                        },
+                        Color {
+                            r: 1.0,
+                            g: 0.5019608,
+                            b: 0.0,
+                            a: 1.0,
+                        },
+                        Color {
+                            r: 1.0,
+                            g: 0.8784314,
+                            b: 0.0,
+                            a: 1.0,
+                        },
+                        Color {
+                            r: 0.0,
+                            g: 0.7529412,
+                            b: 0.2509804,
+                            a: 1.0,
+                        },
+                        Color {
+                            r: 0.0,
+                            g: 0.5019608,
+                            b: 1.0,
+                            a: 1.0,
+                        },
+                        Color {
+                            r: 1.0,
+                            g: 1.0,
+                            b: 1.0,
+                            a: 1.0,
+                        },
+                        Color {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 1.0,
+                        },
+                    ],
+                    open_palette_on_click: true,
+                    close_palette_on_select: true,
+                },
+                blur: ScreenshotBlur {
+                    strength: Medium,
+                },
+                magnifier: ScreenshotMagnifier {
+                    diameter: 192.0,
+                    border_width: 2.0,
+                    border_color: Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 1.0,
+                    },
+                    grid_color: Color {
+                        r: 0.0,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 0.54901963,
+                    },
+                    pointer_gap: 16.0,
+                    initial_zoom: 1,
+                    show_from: 2,
+                    max_zoom: 32,
+                    grid: true,
+                    grid_from: 4,
+                    cross_highlight: true,
+                    cross_highlight_color: Color {
+                        r: 0.6509804,
+                        g: 0.8509804,
+                        b: 0.9490196,
+                        a: 0.34901962,
+                    },
+                },
+                axes: ScreenshotAxes {
+                    color: Color {
+                        r: 0.5019608,
+                        g: 0.78039217,
+                        b: 1.0,
+                        a: 1.0,
+                    },
+                    opacity: 0.4,
+                    width: 1.0,
+                    dash_length: 6.0,
+                    dash_gap: 4.0,
+                    switch_threshold: 8.0,
+                },
+                binds: [
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_Escape,
+                            ),
+                            modifiers: Modifiers(
+                                0x0,
+                            ),
+                        },
+                        action: Press(
+                            CancelScreenshot,
+                        ),
+                        repeat: false,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: true,
+                        allow_inhibiting: false,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_Return,
+                            ),
+                            modifiers: Modifiers(
+                                0x0,
+                            ),
+                        },
+                        action: Press(
+                            ConfirmScreenshot {
+                                write_to_disk: true,
+                                format: None,
+                                quality: None,
+                            },
+                        ),
+                        repeat: false,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: true,
+                        allow_inhibiting: false,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_c,
+                            ),
+                            modifiers: Modifiers(
+                                CTRL,
+                            ),
+                        },
+                        action: Press(
+                            ConfirmScreenshot {
+                                write_to_disk: false,
+                                format: None,
+                                quality: None,
+                            },
+                        ),
+                        repeat: false,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: true,
+                        allow_inhibiting: false,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_p,
+                            ),
+                            modifiers: Modifiers(
+                                0x0,
+                            ),
+                        },
+                        action: Press(
+                            ScreenshotTogglePointer,
+                        ),
+                        repeat: false,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: true,
+                        allow_inhibiting: false,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_space,
+                            ),
+                            modifiers: Modifiers(
+                                0x0,
+                            ),
+                        },
+                        action: Press(
+                            ConfirmScreenshot {
+                                write_to_disk: true,
+                                format: None,
+                                quality: None,
+                            },
+                        ),
+                        repeat: false,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: true,
+                        allow_inhibiting: false,
+                        hotkey_overlay_title: None,
+                    },
+                ],
+            },
+            environment: Environment(
+                [
+                    EnvironmentVariable {
+                        name: "QT_QPA_PLATFORM",
+                        value: Some(
+                            "wayland",
+                        ),
+                    },
+                    EnvironmentVariable {
+                        name: "DISPLAY",
+                        value: None,
+                    },
+                ],
+            ),
+            xwayland_satellite: XwaylandSatellite {
+                off: false,
+                path: "xwayland-satellite",
+            },
+            window_rules: [
+                WindowRule {
+                    matches: [
+                        Match {
+                            app_id: Some(
+                                RegexEq(
+                                    Regex(
+                                        ".*alacritty",
+                                    ),
+                                ),
+                            ),
+                            title: None,
+                            is_active: None,
+                            is_focused: None,
+                            is_active_in_column: None,
+                            is_floating: None,
+                            is_window_cast_target: None,
+                            is_urgent: None,
+                            at_startup: None,
+                        },
+                    ],
+                    excludes: [
+                        Match {
+                            app_id: None,
+                            title: Some(
+                                RegexEq(
+                                    Regex(
+                                        "~",
+                                    ),
+                                ),
+                            ),
+                            is_active: None,
+                            is_focused: None,
+                            is_active_in_column: None,
+                            is_floating: None,
+                            is_window_cast_target: None,
+                            is_urgent: None,
+                            at_startup: None,
+                        },
+                        Match {
+                            app_id: None,
+                            title: None,
+                            is_active: Some(
+                                true,
+                            ),
+                            is_focused: Some(
+                                false,
+                            ),
+                            is_active_in_column: None,
+                            is_floating: None,
+                            is_window_cast_target: None,
+                            is_urgent: None,
+                            at_startup: None,
+                        },
+                    ],
+                    default_column_width: None,
+                    default_window_height: Some(
+                        DefaultPresetSize(
+                            Some(
+                                Fixed(
+                                    500,
+                                ),
+                            ),
+                        ),
+                    ),
+                    open_on_output: [
+                        "eDP-1",
+                    ],
+                    open_on_workspace: None,
+                    open_maximized: Some(
+                        true,
+                    ),
+                    open_maximized_to_edges: None,
+                    open_fullscreen: Some(
+                        false,
+                    ),
+                    open_floating: Some(
+                        false,
+                    ),
+                    open_focused: Some(
+                        true,
+                    ),
+                    on_xdg_activate: Some(
+                        Ignore,
+                    ),
+                    grab_mouse_when_focused: None,
+                    min_width: None,
+                    min_height: None,
+                    max_width: None,
+                    max_height: None,
+                    focus_ring: FocusRingRule {
+                        off: true,
+                        on: false,
+                        width: Some(
+                            FloatOrInt(
+                                3.0,
+                            ),
+                        ),
+                        active_color: None,
+                        inactive_color: None,
+                        urgent_color: None,
+                        active_gradient: None,
+                        inactive_gradient: None,
+                        urgent_gradient: None,
+                    },
+                    border: BorderRule {
+                        off: false,
+                        on: true,
+                        width: Some(
+                            FloatOrInt(
+                                8.5,
+                            ),
+                        ),
+                        active_color: None,
+                        inactive_color: None,
+                        urgent_color: None,
+                        active_gradient: None,
+                        inactive_gradient: None,
+                        urgent_gradient: None,
+                        knit: KnitBorderRule {
+                            off: false,
+                            on: false,
+                            pattern: None,
+                            accent_color: None,
+                            stitch_size: None,
+                            relief: None,
+                            fuzz: None,
+                        },
+                    },
+                    shadow: ShadowRule {
+                        off: false,
+                        on: false,
+                        offset: None,
+                        softness: None,
+                        spread: None,
+                        draw_behind_window: None,
+                        color: None,
+                        inactive_color: None,
+                    },
+                    tab_indicator: TabIndicatorRule {
+                        active_color: Some(
+                            Color {
+                                r: 1.0,
+                                g: 0.0,
+                                b: 0.0,
+                                a: 1.0,
+                            },
+                        ),
+                        inactive_color: None,
+                        urgent_color: None,
+                        active_gradient: None,
+                        inactive_gradient: None,
+                        urgent_gradient: None,
+                    },
+                    draw_border_with_background: None,
+                    opacity: None,
+                    geometry_corner_radius: None,
+                    clip_to_geometry: None,
+                    baba_is_float: None,
+                    block_out_from: None,
+                    variable_refresh_rate: Some(
+                        FullscreenOnly,
+                    ),
+                    default_column_display: Some(
+                        Tabbed,
+                    ),
+                    default_floating_position: Some(
+                        FloatingPosition {
+                            x: FloatOrInt(
+                                100.0,
+                            ),
+                            y: FloatOrInt(
+                                -200.0,
+                            ),
+                            relative_to: BottomLeft,
+                        },
+                    ),
+                    scroll_factor: None,
+                    pinch_sensitivity: Some(
+                        FloatOrInt(
+                            1.2,
+                        ),
+                    ),
+                    tiled_state: None,
+                    offscreen_fps: None,
+                    background_effect: BackgroundEffectRule {
+                        xray: None,
+                        blur: None,
+                        noise: None,
+                        saturation: None,
+                    },
+                    popups: PopupsRule {
+                        opacity: None,
+                        geometry_corner_radius: None,
+                        background_effect: BackgroundEffectRule {
+                            xray: None,
+                            blur: None,
+                            noise: None,
+                            saturation: None,
+                        },
+                    },
+                },
+            ],
+            layer_rules: [
+                LayerRule {
+                    matches: [
+                        Match {
+                            namespace: Some(
+                                RegexEq(
+                                    Regex(
+                                        "^notifications$",
+                                    ),
+                                ),
+                            ),
+                            at_startup: None,
+                            layer: None,
+                        },
+                    ],
+                    excludes: [],
+                    opacity: None,
+                    block_out_from: Some(
+                        BlockOutFrom {
+                            target: Screencast,
+                            kind: Fill,
+                        },
+                    ),
+                    shadow: ShadowRule {
+                        off: false,
+                        on: false,
+                        offset: None,
+                        softness: None,
+                        spread: None,
+                        draw_behind_window: None,
+                        color: None,
+                        inactive_color: None,
+                    },
+                    geometry_corner_radius: None,
+                    place_within_backdrop: None,
+                    focus_on_type_in_overview: None,
+                    baba_is_float: None,
+                    background_effect: BackgroundEffectRule {
+                        xray: None,
+                        blur: None,
+                        noise: None,
+                        saturation: None,
+                    },
+                    popups: PopupsRule {
+                        opacity: None,
+                        geometry_corner_radius: None,
+                        background_effect: BackgroundEffectRule {
+                            xray: None,
+                            blur: None,
+                            noise: None,
+                            saturation: None,
+                        },
+                    },
+                },
+            ],
+            binds: Binds(
+                [
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_Escape,
+                            ),
+                            modifiers: Modifiers(
+                                COMPOSITOR,
+                            ),
+                        },
+                        action: Press(
+                            ToggleKeyboardShortcutsInhibit,
+                        ),
+                        repeat: true,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: false,
+                        allow_inhibiting: false,
+                        hotkey_overlay_title: Some(
+                            Some(
+                                "Inhibit",
+                            ),
+                        ),
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_Escape,
+                            ),
+                            modifiers: Modifiers(
+                                SHIFT | COMPOSITOR,
+                            ),
+                        },
+                        action: Press(
+                            ToggleKeyboardShortcutsInhibit,
+                        ),
+                        repeat: true,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: false,
+                        allow_inhibiting: false,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_t,
+                            ),
+                            modifiers: Modifiers(
+                                COMPOSITOR,
+                            ),
+                        },
+                        action: Press(
+                            Spawn(
+                                [
+                                    "alacritty",
+                                ],
+                            ),
+                        ),
+                        repeat: true,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: true,
+                        allow_inhibiting: true,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_q,
+                            ),
+                            modifiers: Modifiers(
+                                COMPOSITOR,
+                            ),
+                        },
+                        action: Press(
+                            CloseWindow,
+                        ),
+                        repeat: true,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: false,
+                        allow_inhibiting: true,
+                        hotkey_overlay_title: Some(
+                            None,
+                        ),
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_h,
+                            ),
+                            modifiers: Modifiers(
+                                SHIFT | COMPOSITOR,
+                            ),
+                        },
+                        action: Press(
+                            FocusMonitorLeft,
+                        ),
+                        repeat: true,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: false,
+                        allow_inhibiting: true,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_o,
+                            ),
+                            modifiers: Modifiers(
+                                SHIFT | COMPOSITOR,
+                            ),
+                        },
+                        action: Press(
+                            FocusMonitor(
+                                "eDP-1",
+                            ),
+                        ),
+                        repeat: true,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: false,
+                        allow_inhibiting: true,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_l,
+                            ),
+                            modifiers: Modifiers(
+                                CTRL | SHIFT | COMPOSITOR,
+                            ),
+                        },
+                        action: Press(
+                            MoveWindowToMonitorRight,
+                        ),
+                        repeat: true,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: false,
+                        allow_inhibiting: true,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_o,
+                            ),
+                            modifiers: Modifiers(
+                                CTRL | ALT | COMPOSITOR,
+                            ),
+                        },
+                        action: Press(
+                            MoveWindowToMonitor(
+                                "eDP-1",
+                            ),
+                        ),
+                        repeat: true,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: false,
+                        allow_inhibiting: true,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_p,
+                            ),
+                            modifiers: Modifiers(
+                                CTRL | ALT | COMPOSITOR,
+                            ),
+                        },
+                        action: Press(
+                            MoveColumnToMonitor(
+                                "DP-1",
+                            ),
+                        ),
+                        repeat: true,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: false,
+                        allow_inhibiting: true,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_comma,
+                            ),
+                            modifiers: Modifiers(
+                                COMPOSITOR,
+                            ),
+                        },
+                        action: Press(
+                            ConsumeWindowIntoColumn,
+                        ),
+                        repeat: true,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: false,
+                        allow_inhibiting: true,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_1,
+                            ),
+                            modifiers: Modifiers(
+                                COMPOSITOR,
+                            ),
+                        },
+                        action: Press(
+                            FocusWorkspace(
+                                Index(
+                                    1,
+                                ),
+                                false,
+                            ),
+                        ),
+                        repeat: true,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: false,
+                        allow_inhibiting: true,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_1,
+                            ),
+                            modifiers: Modifiers(
+                                SHIFT | COMPOSITOR,
+                            ),
+                        },
+                        action: Press(
+                            FocusWorkspace(
+                                Name(
+                                    "workspace-1",
+                                ),
+                                true,
+                            ),
+                        ),
+                        repeat: true,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: false,
+                        allow_inhibiting: true,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_e,
+                            ),
+                            modifiers: Modifiers(
+                                SHIFT | COMPOSITOR,
+                            ),
+                        },
+                        action: Press(
+                            Quit(
+                                true,
+                            ),
+                        ),
+                        repeat: true,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: false,
+                        allow_inhibiting: false,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: WheelScrollDown,
+                            modifiers: Modifiers(
+                                COMPOSITOR,
+                            ),
+                        },
+                        action: Press(
+                            FocusWorkspaceDown(
+                                false,
+                            ),
+                        ),
+                        repeat: true,
+                        pass_through: None,
+                        cooldown: Some(
+                            150ms,
+                        ),
+                        allow_when_locked: false,
+                        allow_inhibiting: true,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_s,
+                            ),
+                            modifiers: Modifiers(
+                                ALT | SUPER,
+                            ),
+                        },
+                        action: Press(
+                            SpawnSh(
+                                "pkill orca || exec orca",
+                            ),
+                        ),
+                        repeat: true,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: true,
+                        allow_inhibiting: true,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: CompositorMod,
+                            modifiers: Modifiers(
+                                COMPOSITOR,
+                            ),
+                        },
+                        action: Release(
+                            ToggleOverview,
+                        ),
+                        repeat: false,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: false,
+                        allow_inhibiting: true,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: CompositorMod,
+                            modifiers: Modifiers(
+                                SHIFT | COMPOSITOR,
+                            ),
+                        },
+                        action: Release(
+                            ToggleWindowFloating,
+                        ),
+                        repeat: false,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: false,
+                        allow_inhibiting: true,
+                        hotkey_overlay_title: None,
+                    },
+                ],
+            ),
+            switch_events: SwitchBinds {
+                lid_open: None,
+                lid_close: None,
+                tablet_mode_on: Some(
+                    SwitchAction {
+                        spawn: [
+                            "bash",
+                            "-c",
+                            "gsettings set org.gnome.desktop.a11y.applications screen-keyboard-enabled true",
+                        ],
+                    },
+                ),
+                tablet_mode_off: Some(
+                    SwitchAction {
+                        spawn: [
+                            "bash",
+                            "-c",
+                            "gsettings set org.gnome.desktop.a11y.applications screen-keyboard-enabled false",
+                        ],
+                    },
+                ),
+            },
+            debug: Debug {
+                preview_render: None,
+                dbus_interfaces_in_non_session_instances: false,
+                wait_for_frame_completion_before_queueing: false,
+                enable_overlay_planes: false,
+                disable_cursor_plane: false,
+                disable_direct_scanout: false,
+                restrict_primary_scanout_to_matching_format: false,
+                force_disable_connectors_on_resume: false,
+                render_drm_device: Some(
+                    "/dev/dri/renderD129",
+                ),
+                ignored_drm_devices: [
+                    "/dev/dri/renderD128",
+                    "/dev/dri/renderD130",
+                ],
+                force_pipewire_invalid_modifier: false,
+                disable_pipewire_dmabuf: false,
+                emulate_zero_presentation_time: false,
+                disable_resize_throttling: false,
+                disable_transactions: false,
+                keep_laptop_panel_on_when_lid_is_closed: false,
+                disable_monitor_names: false,
+                strict_new_window_focus_policy: false,
+                honor_xdg_activation_with_invalid_serial: false,
+                deactivate_unfocused_windows: false,
+                skip_cursor_only_updates_during_vrr: false,
+                disable_10bit_output: false,
+                nested_show_host_cursor: false,
+            },
+            workspaces: [
+                Workspace {
+                    name: WorkspaceName(
+                        "workspace-1",
+                    ),
+                    open_on_output: [
+                        "eDP-1",
+                        "DP-1",
+                    ],
+                    layout: None,
+                },
+                Workspace {
+                    name: WorkspaceName(
+                        "workspace-2",
+                    ),
+                    open_on_output: [],
+                    layout: None,
+                },
+                Workspace {
+                    name: WorkspaceName(
+                        "workspace-3",
+                    ),
+                    open_on_output: [],
+                    layout: None,
+                },
+            ],
+            recent_windows: RecentWindows {
+                on: false,
+                debounce_ms: 750,
+                open_delay_ms: 150,
+                highlight: MruHighlight {
+                    active_color: Color {
+                        r: 0.0,
+                        g: 1.0,
+                        b: 0.0,
+                        a: 1.0,
+                    },
+                    urgent_color: Color {
+                        r: 1.0,
+                        g: 0.6,
+                        b: 0.6,
+                        a: 1.0,
+                    },
+                    padding: 15.0,
+                    corner_radius: 0.0,
+                },
+                previews: MruPreviews {
+                    max_height: 960.0,
+                    max_scale: 0.5,
+                },
+                binds: [
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_Tab,
+                            ),
+                            modifiers: Modifiers(
+                                ALT,
+                            ),
+                        },
+                        action: Press(
+                            MruAdvance {
+                                direction: Forward,
+                                scope: None,
+                                filter: Some(
+                                    All,
+                                ),
+                            },
+                        ),
+                        repeat: true,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: false,
+                        allow_inhibiting: true,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_grave,
+                            ),
+                            modifiers: Modifiers(
+                                ALT,
+                            ),
+                        },
+                        action: Press(
+                            MruAdvance {
+                                direction: Forward,
+                                scope: None,
+                                filter: Some(
+                                    AppId,
+                                ),
+                            },
+                        ),
+                        repeat: true,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: false,
+                        allow_inhibiting: true,
+                        hotkey_overlay_title: None,
+                    },
+                    Bind {
+                        key: Key {
+                            trigger: Keysym(
+                                XK_Tab,
+                            ),
+                            modifiers: Modifiers(
+                                SUPER,
+                            ),
+                        },
+                        action: Press(
+                            MruAdvance {
+                                direction: Forward,
+                                scope: Some(
+                                    Output,
+                                ),
+                                filter: Some(
+                                    All,
+                                ),
+                            },
+                        ),
+                        repeat: true,
+                        pass_through: None,
+                        cooldown: None,
+                        allow_when_locked: false,
+                        allow_inhibiting: true,
+                        hotkey_overlay_title: None,
+                    },
+                ],
+            },
+        }
+        "#);
     }
 
     #[test]
@@ -1595,51 +4073,66 @@ mod tests {
     }
 
     #[test]
-    fn included_binds_override_only_the_matching_category() {
+    fn included_screenshot_binds_override_matching_key() {
         let dir = std::env::temp_dir().join(format!("niri-binds-include-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("inc.kdl"),
-            r#"binds { B { spawn "old"; }; B { screenshot-tool "draw"; }; }"#,
+            r#"
+            binds { B { spawn "old"; }; }
+            screenshot {
+                binds {
+                    B { screenshot-tool "draw"; }
+                }
+            }
+            "#,
         )
         .unwrap();
         let config = Config::parse(
             &dir.join("config.kdl"),
-            "include \"inc.kdl\"\nbinds { B { spawn \"new\"; }; }",
+            r#"
+            include "inc.kdl"
+            binds { B { spawn "new"; }; }
+            "#,
         )
         .config
         .unwrap();
-        assert_eq!(config.binds.0.len(), 2);
-        assert!(config
-            .binds
-            .0
-            .iter()
-            .any(|b| b.action == Action::Spawn(vec!["new".into()])));
-        assert!(config.binds.0.iter().any(|b| matches!(
-            b.action,
-            Action::ScreenshotTool {
-                tool: niri_ipc::ScreenshotTool::Draw
-            }
-        )));
+        assert_eq!(config.binds.0.len(), 1);
+        assert_eq!(
+            config.binds.0[0].action,
+            BoundAction::Press(Action::Spawn(vec!["new".into()]))
+        );
+        assert!(config.screenshot.binds.iter().any(|b| {
+            b.action
+                == BoundAction::Press(Action::ScreenshotTool {
+                    tool: niri_ipc::ScreenshotTool::Draw,
+                })
+        }));
 
         let config = Config::parse(
             &dir.join("config.kdl"),
-            "include \"inc.kdl\"\nbinds { B { screenshot-tool \"blur\"; }; }",
+            r#"
+            include "inc.kdl"
+            screenshot {
+                binds {
+                    B { screenshot-tool "blur"; }
+                }
+            }
+            "#,
         )
         .config
         .unwrap();
-        assert_eq!(config.binds.0.len(), 2);
-        assert!(config
-            .binds
-            .0
-            .iter()
-            .any(|b| b.action == Action::Spawn(vec!["old".into()])));
-        assert!(config.binds.0.iter().any(|b| matches!(
-            b.action,
-            Action::ScreenshotTool {
-                tool: niri_ipc::ScreenshotTool::Blur
-            }
-        )));
+        assert_eq!(config.binds.0.len(), 1);
+        assert_eq!(
+            config.binds.0[0].action,
+            BoundAction::Press(Action::Spawn(vec!["old".into()]))
+        );
+        assert!(config.screenshot.binds.iter().any(|b| {
+            b.action
+                == BoundAction::Press(Action::ScreenshotTool {
+                    tool: niri_ipc::ScreenshotTool::Blur,
+                })
+        }));
         fs::remove_dir_all(dir).unwrap();
     }
 

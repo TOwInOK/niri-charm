@@ -14,7 +14,10 @@ input {
 
             // For example:
             // layout "us,ru"
-            // options "grp:win_space_toggle,compose:ralt,ctrl:nocaps"
+            // options "compose:ralt,ctrl:nocaps"
+
+            // For switching layouts, it's better to use a niri release bind
+            // rather than an xkb option. Search below for switch-layout.
 
             // If this section is empty, niri will fetch xkb settings
             // from org.freedesktop.locale1. You can control these using
@@ -197,6 +200,7 @@ layout {
         // The settings are the same as for the focus ring.
         // If you enable the border, you probably want to disable the focus ring.
         off
+        // on
 
         width 4
         active-color "#ffc87f"
@@ -307,6 +311,85 @@ screenshot-format "png"
 // You can also set this to null to disable saving screenshots to disk.
 // screenshot-path null
 
+// Screenshot editor binds live in their own `screenshot { binds { ... } }` section,
+// active only while the screenshot UI is open.
+screenshot {
+    binds {
+        V { screenshot-tool "select"; }
+        B { screenshot-tool "draw"; }
+        A { screenshot-tool "arrow"; }
+        D { screenshot-tool "rectangle"; }
+        R { screenshot-tool "blur"; }
+        C { screenshot-toggle-palette; }
+
+        // Pick a palette color while the palette is open.
+        "1" { screenshot-palette-color 1; }
+        "2" { screenshot-palette-color 2; }
+        "3" { screenshot-palette-color 3; }
+        "4" { screenshot-palette-color 4; }
+        "5" { screenshot-palette-color 5; }
+        "6" { screenshot-palette-color 6; }
+        "7" { screenshot-palette-color 7; }
+
+        // Keyboard-focused tool first, otherwise the tool under the pointer: stroke width or
+        // strength for Blur; no-op over Select and other UI.
+        Minus { screenshot-context "-1"; }
+        Equal { screenshot-context "+1"; }
+        X repeat=false { screenshot-toggle-axes; }
+        Shift_L {
+            press   { screenshot-axes-hold; }
+            release { screenshot-axes-hold-release; }
+        }
+
+        Ctrl+Z { screenshot-undo; }
+        Ctrl+Shift+Z { screenshot-redo; }
+        Ctrl+Y { screenshot-redo; }
+        P { screenshot-toggle-pointer; }
+
+        // Ctrl+C copies to clipboard without saving a file; Ctrl+S also writes to disk.
+        // Return activates the focused toolbar button or, without a focused button, saves
+        // and copies. Escape steps back: close palette, cancel the current gesture, then
+        // close the editor.
+        Ctrl+C { confirm-screenshot write-to-disk=false; }
+        Ctrl+S { confirm-screenshot write-to-disk=true; }
+        // Optional one-shot export overrides (do not change the configured format).
+        // Ctrl+Alt+P { confirm-screenshot format="png"; }
+        // Ctrl+Alt+W { confirm-screenshot format="webp" quality=85; }
+        // Ctrl+Alt+A { confirm-screenshot format="avif" quality=90; }
+        Return { screenshot-confirm; }
+        Escape { screenshot-cancel; }
+
+        // Move and resize the selection by frozen-frame pixels.
+        Left  { screenshot-move-selection x=-1 y=0; }
+        Right { screenshot-move-selection x=1 y=0; }
+        Up    { screenshot-move-selection x=0 y=-1; }
+        Down  { screenshot-move-selection x=0 y=1; }
+        Ctrl+Left  { screenshot-move-selection x=-20 y=0; }
+        Ctrl+Right { screenshot-move-selection x=20 y=0; }
+        Ctrl+Up    { screenshot-move-selection x=0 y=-20; }
+        Ctrl+Down  { screenshot-move-selection x=0 y=20; }
+        Shift+Left  { screenshot-resize-selection width=-1 height=0; }
+        Shift+Right { screenshot-resize-selection width=1 height=0; }
+        Shift+Up    { screenshot-resize-selection width=0 height=-1; }
+        Shift+Down  { screenshot-resize-selection width=0 height=1; }
+
+        // Hold to move the selection with the pointer; releasing ends the hold.
+        Space {
+            press   { screenshot-move-selection-hold; }
+            release { screenshot-move-selection-hold-release; }
+        }
+
+        // Keyboard focus takes priority; otherwise tool parameter under the pointer,
+        // magnifier zoom steps 1x, 2x, 4x, 8x, 16x, 32x over the canvas.
+        WheelScrollUp   { screenshot-context "+1"; }
+        WheelScrollDown { screenshot-context "-1"; }
+
+        // Cycle keyboard focus between toolbar controls.
+        Tab { screenshot-focus-next; }
+        Shift+Tab { screenshot-focus-previous; }
+    }
+}
+
 // Animation settings.
 // The wiki explains how to configure individual animations:
 // https://niri-wm.github.io/niri/Configuration:-Animations
@@ -376,6 +459,10 @@ window-rule {
 
     // Use this instead if you want them visible on third-party screenshot tools.
     // block-out-from "screencast"
+
+    // You can also hide the window entirely instead of drawing a black rectangle.
+    // Careful: this way you could unintentionally expose sensitive data.
+    // block-out-from "screencast" kind="hide"
 }
 
 // Example: enable rounded corners for all windows.
@@ -395,6 +482,8 @@ binds {
     //
     // Most actions that you can bind here can also be invoked programmatically with
     // `niri msg action do-something`.
+    //
+    // You can find the full list by running `niri msg action --help`.
 
     // Mod-Shift-/, which is usually the same as Mod-?,
     // shows a list of important hotkeys.
@@ -433,18 +522,42 @@ binds {
     XF86MonBrightnessUp allow-when-locked=true { spawn "brightnessctl" "--class=backlight" "set" "+10%"; }
     XF86MonBrightnessDown allow-when-locked=true { spawn "brightnessctl" "--class=backlight" "set" "10%-"; }
 
+    // Some laptops have a key for toggling the touchpad.
+    XF86TouchpadToggle repeat=false { toggle-touchpad; }
+
     // Open/close the Overview: a zoomed-out view of workspaces and windows.
     // You can also move the mouse into the top-left hot corner,
     // or do a four-finger swipe up on a touchpad.
-    Mod+O repeat=false { toggle-overview; }
+    //
+    // This is a release bind.
+    // Press and release Mod by itself to trigger it.
+    Mod {
+        release { toggle-overview; }
+    }
+
+    // You can also bind both press and release actions like so.
+    // If the press action fires, the release action
+    // is also guaranteed to fire.
+    // This is useful for binds like push-to-talk.
+    // Alt+Shift {
+    //     press   { spawn "notify-send" "Enable push-to-talk!"; }
+    //     release { spawn "notify-send" "Disable push-to-talk!"; }
+    // }
 
     // Desktop zoom examples. No zoom binds are enabled by default.
     // Mod+Z { zoom 2.0; }
-    // Mod+X { zoom 2.0 hold=true; }
+    // Mod+X {
+    //     press   { zoom-hold 2.0; }
+    //     release { zoom-hold-release; }
+    // }
     // Mod+0 { reset-zoom; }
 
+    // Next, we've got our standard set of binds to close, focus, and move windows.
     Mod+Q repeat=false { close-window; }
+    Alt+F4 repeat=false { close-window; }
 
+    // Window columns are an important "building block" in niri,
+    // and many binds operate on columns rather than individual windows.
     Mod+Left  { focus-column-left; }
     Mod+Down  { focus-window-down; }
     Mod+Up    { focus-window-up; }
@@ -497,10 +610,6 @@ binds {
     // Mod+Shift+Ctrl+Left  { move-window-to-monitor-left; }
     // ...
 
-    // And you can also move a whole workspace to another monitor:
-    // Mod+Shift+Ctrl+Left  { move-workspace-to-monitor-left; }
-    // ...
-
     Mod+Page_Down      { focus-workspace-down; }
     Mod+Page_Up        { focus-workspace-up; }
     Mod+U              { focus-workspace-down; }
@@ -514,10 +623,29 @@ binds {
     // Mod+Ctrl+Page_Down { move-window-to-workspace-down; }
     // ...
 
+    // Move a column to a new workspace inserted right below or above the current one.
+    Mod+Ctrl+Shift+Page_Down { move-column-to-new-workspace-below; }
+    Mod+Ctrl+Shift+Page_Up   { move-column-to-new-workspace-above; }
+    Mod+Ctrl+Shift+U         { move-column-to-new-workspace-below; }
+    Mod+Ctrl+Shift+I         { move-column-to-new-workspace-above; }
+
+    // Move the whole workspace up or down in the workspace list.
+    // Useful to put workspaces together to switch back and forth with one bind.
     Mod+Shift+Page_Down { move-workspace-down; }
     Mod+Shift+Page_Up   { move-workspace-up; }
     Mod+Shift+U         { move-workspace-down; }
     Mod+Shift+I         { move-workspace-up; }
+
+    // You can move a whole workspace to another monitor.
+    // Useful when you connect a new monitor and want to move some work there.
+    Super+Shift+Alt+Left  { move-workspace-to-monitor-left; }
+    Super+Shift+Alt+Down  { move-workspace-to-monitor-down; }
+    Super+Shift+Alt+Up    { move-workspace-to-monitor-up; }
+    Super+Shift+Alt+Right { move-workspace-to-monitor-right; }
+    Super+Shift+Alt+H     { move-workspace-to-monitor-left; }
+    Super+Shift+Alt+J     { move-workspace-to-monitor-down; }
+    Super+Shift+Alt+K     { move-workspace-to-monitor-up; }
+    Super+Shift+Alt+L     { move-workspace-to-monitor-right; }
 
     // You can bind mouse wheel scroll ticks using the following syntax.
     // These binds will change direction based on the natural-scroll setting.
@@ -653,80 +781,25 @@ binds {
     // Mod+Space       { switch-layout "next"; }
     // Mod+Shift+Space { switch-layout "prev"; }
 
+    // You can also use a release bind to switch the layout.
+    // This is better than using an xkb option because this release bind
+    // still lets the applications use Alt+Shift+X hotkeys.
+    // Alt+Shift {
+    //     release { switch-layout "next"; }
+    // }
+
     Print { screenshot; }
     Ctrl+Print { screenshot-screen; }
     Alt+Print { screenshot-window; }
 
-    // Screenshot editor binds: these actions only take effect while the
-    // screenshot UI is open. They do not consume the keys when it is closed,
-    // so remapping or removing them removes the editor shortcut entirely.
-    V { screenshot-tool "select"; }
-    B { screenshot-tool "draw"; }
-    A { screenshot-tool "arrow"; }
-    D { screenshot-tool "rectangle"; }
-    R { screenshot-tool "blur"; }
-    C { screenshot-toggle-palette; }
-
-    // Pick a palette color while the palette is open.
-    "1" { screenshot-palette-color 1; }
-    "2" { screenshot-palette-color 2; }
-    "3" { screenshot-palette-color 3; }
-    "4" { screenshot-palette-color 4; }
-    "5" { screenshot-palette-color 5; }
-    "6" { screenshot-palette-color 6; }
-    "7" { screenshot-palette-color 7; }
-
-    // Keyboard-focused tool first, otherwise the tool under the pointer: stroke width or
-    // strength for Blur; no-op over Select and other UI.
-    Minus { screenshot-context "-1"; }
-    Equal { screenshot-context "+1"; }
-    X repeat=false { screenshot-toggle-axes; }
-    Shift_L repeat=false { screenshot-toggle-axes hold=true; }
-
-    Ctrl+Z { screenshot-undo; }
-    Ctrl+Shift+Z { screenshot-redo; }
-    Ctrl+Y { screenshot-redo; }
-    P { screenshot-toggle-pointer; }
-
-    // Ctrl+C copies to clipboard without saving a file; Ctrl+S also writes to
-    // disk. Return activates the focused toolbar button or, without a focused
-    // button, saves and copies. Escape steps back: close palette, cancel the
-    // current gesture, then close the editor.
-    Ctrl+C { confirm-screenshot write-to-disk=false; }
-    Ctrl+S { confirm-screenshot write-to-disk=true; }
-    // Optional one-shot export overrides (do not change the configured format).
-    // Ctrl+Alt+P { confirm-screenshot format="png"; }
-    // Ctrl+Alt+W { confirm-screenshot format="webp" quality=85; }
-    // Ctrl+Alt+A { confirm-screenshot format="avif" quality=90; }
-    Return { screenshot-confirm; }
-    Escape { screenshot-cancel; }
-
-    // Move and resize the selection by frozen-frame pixels.
-    Left  { screenshot-move-selection x=-1 y=0; }
-    Right { screenshot-move-selection x=1 y=0; }
-    Up    { screenshot-move-selection x=0 y=-1; }
-    Down  { screenshot-move-selection x=0 y=1; }
-    Ctrl+Left  { screenshot-move-selection x=-20 y=0; }
-    Ctrl+Right { screenshot-move-selection x=20 y=0; }
-    Ctrl+Up    { screenshot-move-selection x=0 y=-20; }
-    Ctrl+Down  { screenshot-move-selection x=0 y=20; }
-    Shift+Left  { screenshot-resize-selection width=-1 height=0; }
-    Shift+Right { screenshot-resize-selection width=1 height=0; }
-    Shift+Up    { screenshot-resize-selection width=0 height=-1; }
-    Shift+Down  { screenshot-resize-selection width=0 height=1; }
-
-    // Hold to move the selection with the pointer; releasing the physical key
-    // ends the hold. Space does not confirm the screenshot.
-    Space repeat=false { screenshot-move-selection-hold; }
-
-    // Keyboard focus takes priority; otherwise tool parameter under the pointer,
-    // magnifier zoom steps 1x, 2x, 4x, 8x, 16x, 32x over the canvas.
-    WheelScrollUp   { screenshot-context "+1"; }
-    WheelScrollDown { screenshot-context "-1"; }
-
-    // Cycle keyboard focus between toolbar controls.
-    Tab { screenshot-focus-next; }
-    Shift+Tab { screenshot-focus-previous; }
+    // When starting a window screencast, you can pick a special
+    // "niri Dynamic Cast Target" stream. Then, use the following binds
+    // to change what it shows without having to restart the stream.
+    //
+    // https://niri-wm.github.io/niri/Screencasting.html#dynamic-screencast-target
+    Super+Alt+M { set-dynamic-cast-monitor; }  // Show the focused monitor.
+    Super+Alt+W { set-dynamic-cast-window; }   // Show the focused window.
+    Super+Alt+C { clear-dynamic-cast-target; } // Clear (show nothing).
 
     // Applications such as remote-desktop clients and software KVM switches may
     // request that niri stops processing the keyboard shortcuts defined here
@@ -737,6 +810,11 @@ binds {
     // The allow-inhibiting=false property can be applied to other binds as well,
     // which ensures niri always processes them, even when an inhibitor is active.
     Mod+Escape allow-inhibiting=false { toggle-keyboard-shortcuts-inhibit; }
+
+    // Shortcuts to move focus between layer-shell panels
+    // that can be focused on-demand.
+    Ctrl+Alt+Tab { focus-panel-next; }
+    Ctrl+Alt+Shift+Tab { focus-panel-previous; }
 
     // The quit action will show a confirmation dialog to avoid accidental exits.
     Mod+Shift+E { quit; }
